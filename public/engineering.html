@@ -1,0 +1,577 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Engineering</title>
+<link rel="stylesheet" href="base.css">
+<style>
+  .main { grid-template-columns: 1fr 1fr; grid-template-rows: auto 1fr; }
+  .main.coach-on { grid-template-rows: auto auto 1fr; }
+  .wide { grid-column: 1 / 3; }
+  .bar { height: 22px; background: var(--well); border-radius: 11px; overflow: hidden; margin: 4px 0 8px; }
+  .bar > i { display: block; height: 100%; width: 0; background: var(--accent); border-radius: 11px; transition: width 0.25s; }
+  .bar.c3 > i { background: var(--info); }
+  .bar.budget > i { background: var(--quiet); }
+  .bar.timer > i { background: var(--info); transition: width 0.1s linear; }
+  .bar.timer.crit > i { background: var(--bad); width: 100% !important; animation: blink 0.8s steps(2) infinite; }
+  em { font-style: normal; color: var(--bad); margin-left: 8px; }
+  .overlay {
+    position: fixed; inset: 0; display: none; align-items: center; justify-content: center;
+    background: rgba(0,0,0,0.75); color: var(--bad); font-size: 30px; text-align: center; z-index: 5;
+  }
+  .overlay.show { display: flex; animation: blink 1.2s steps(2) infinite; }
+
+  .panel.red { border-left-color: var(--bad); }
+  .panel.red > h2 { color: var(--bad); }
+  .bar.c5 > i { background: var(--bad); }
+  .bar.c4 > i { background: var(--cool); }
+  input[type=range].cr::-webkit-slider-thumb { background: var(--bad); }
+  input[type=range].cr::-moz-range-thumb { background: var(--bad); }
+  input[type=range].cb::-webkit-slider-thumb { background: var(--cool); }
+  input[type=range].cb::-moz-range-thumb { background: var(--cool); }
+  .pgrid { display: grid; grid-template-columns: 1fr 1fr; gap: 0 18px; }
+  .pgrid .bar { margin: 3px 0 5px; height: 14px; }
+  .pgrid .field-label { margin-top: 3px; }
+  .budline { display: flex; justify-content: space-between; font-size: 13px; color: var(--dim); margin-top: 4px; }
+  .budline .v { color: var(--value); }
+
+  /* tactical */
+  .tac { display: flex; gap: 12px; min-height: 0; }
+  #radar { width: 190px; height: 190px; flex: none; background: var(--chart); border-radius: 6px; }
+  .tac-side { flex: 1; min-width: 0; display: flex; flex-direction: column; justify-content: space-between; }
+  .tac-side .bar { height: 12px; margin: 2px 0 4px; }
+  .tac-side .field-label { margin-top: 2px; }
+  .incoming { min-height: 22px; font-size: 16px; color: var(--info); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .incoming.bad { color: var(--bad); animation: blink 0.7s steps(2) infinite; }
+  .wpn { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; margin-top: 2px; }
+  .wbtn.pd { background: var(--quiet); }
+  .wbtn { border: 0; border-radius: 16px; padding: 7px 8px; font: inherit; font-size: 19px; color: var(--ink); background: var(--accent); cursor: pointer; text-align: center; line-height: 1.1; }
+  .wbtn small { display: block; font-size: 12px; opacity: 0.8; }
+  .wbtn.torp { background: var(--info); }
+  .wbtn.dim { opacity: 0.4; }
+  .wbtn:active { filter: brightness(0.85); }
+  .charge { height: 7px; background: var(--well); border-radius: 4px; margin-top: 3px; overflow: hidden; }
+  .charge > i { display: block; height: 100%; width: 0; background: var(--value); }
+  .tgtline { display: flex; justify-content: space-between; gap: 8px; font-size: 15px; color: var(--dim); white-space: nowrap; }
+  .tgtline .v { color: var(--value); }
+  .tgtline .v.warn { color: var(--bad); }
+  .twocol { display: grid; grid-template-columns: 1fr 1fr; gap: 0 12px; }
+  @media (max-height: 700px) { #radar { width: 130px; height: 130px; } .pgrid .bar { display: none; } .budline span:first-child { display: none; } .wbtn { font-size: 16px; padding: 4px 6px; } .incoming { font-size: 14px; min-height: 18px; } }
+
+  @media (max-width: 1100px) { #radar { width: 150px; height: 150px; } .wbtn { font-size: 14px; padding: 6px 4px; } .wbtn small { font-size: 11px; } .tgtline { font-size: 13px; } }
+
+  /* fleet battle: with nothing to repair, the big panel becomes the battle plot */
+  #bigplot { display: none; flex: 1; width: 100%; min-height: 0; background: var(--chart); border-radius: 6px; cursor: crosshair; }
+  .plotting #bigplot { display: block; }
+  .plotting #dcBody, .plotting #tabs, .plotting #hitNote { display: none; }
+
+  /* damage control */
+  .tabs { display: flex; gap: 6px; margin-bottom: 6px; }
+  .tabs .btn { padding: 4px 16px; }
+  .hitnote { color: var(--bad); font-size: 15px; min-height: 20px; }
+  .dc-body { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+  .nominal { flex: 1; display: flex; align-items: center; justify-content: center; text-align: center; color: var(--info); font-size: 26px; line-height: 1.3; }
+  .nominal small { display: block; font-size: 14px; color: var(--dim); margin-top: 6px; }
+  .task-head { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
+  .task-title { font-size: 22px; color: var(--accent); }
+  .task-timer { font-size: 16px; color: var(--info); white-space: nowrap; }
+  .task-timer.crit { color: var(--bad); }
+  #puzzle { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+  .note { margin: 4px 0 8px; font-size: 14px; color: var(--dim); }
+
+</style>
+<link rel="stylesheet" href="repairs.css">
+<script src="names.js"></script>
+<script src="look.js"></script>
+</head>
+<body>
+<div class="deck">
+  <div class="side"></div>
+
+  <div class="top">
+    <div class="title"></div>
+    <div class="pill-status bad" id="link">Connecting</div>
+  </div>
+
+  <div class="main">
+    <div class="panel orange">
+      <h2>Power</h2>
+      <div class="pgrid" id="pgrid"></div>
+      <div class="bar budget" style="height:8px; margin-top:4px"><i id="budBar"></i></div>
+      <div class="budline"><span>One reactor: raise one and the rest go short</span><span class="v" id="budV">250 / 250</span></div>
+    </div>
+
+    <div class="panel blue" id="reactorPanel">
+      <h2>Ship</h2>
+      <div class="readouts" style="margin-top:4px">
+        <span class="k">Zoomies</span><span class="v" id="rImp">---</span>
+        <span class="k">Top speed (right now)</span><span class="v" id="rTop">---</span>
+        <span class="k">Whiskers reach</span><span class="v" id="rSen">---</span>
+        <span class="k">Hull</span><span class="v" id="rHull">---</span>
+        <span class="k">Clock</span><span class="v" id="rClock">---</span>
+        <span class="k" id="rObjK">Objective</span><span class="v" id="rObj">---</span>
+      </div>
+      <div class="note" id="scanHint"></div>
+    </div>
+
+    <div class="panel red" id="tacPanel" style="display:none">
+      <h2 id="tacHdr">The Pack</h2>
+      <div class="tac">
+        <canvas id="radar"></canvas>
+        <div class="tac-side">
+          <div class="incoming" id="incoming">&nbsp;</div>
+          <div class="tgtline"><span id="tgtName">---</span><span class="v" id="tgtRng">---</span></div>
+          <div class="twocol">
+            <div><div class="field-label"><span>Hull</span><span class="v" id="tgtHullV">---</span></div><div class="bar"><i id="tgtHullBar"></i></div></div>
+            <div><div class="field-label"><span>Hackles</span><span class="v" id="tgtShV">---</span></div><div class="bar c3"><i id="tgtShBar"></i></div></div>
+          </div>
+          <div class="field-label"><span>Our hackles</span><span class="v" id="myShV">---</span></div>
+          <div class="bar c4"><i id="myShBar"></i></div>
+          <div class="wpn">
+            <button class="wbtn" id="fireP">Swipe [Q]<small id="phStat">---</small><div class="charge"><i id="phCharge"></i></div></button>
+            <button class="wbtn torp" id="fireT">Pounce [E]<small id="tpStat">---</small></button>
+            <button class="wbtn pd" id="fireD">Swat [R]<small id="pdStat">---</small></button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="panel coach wide" id="coach"></div>
+
+    <div class="panel sky wide" id="dcPanel">
+      <h2 id="dcHdr">Repairs</h2>
+      <div class="hitnote" id="hitNote"></div>
+      <div class="tabs" id="tabs"></div>
+      <div class="dc-body" id="dcBody"></div>
+      <canvas id="bigplot"></canvas>
+    </div>
+  </div>
+</div>
+<div class="overlay" id="overlay">Lost contact with the ship<br>Reconnecting...</div>
+
+<script src="net.js"></script>
+<script src="audio.js"></script>
+<script src="music.js"></script>
+<script src="coach.js"></script>
+<script src="mission-ui.js"></script>
+<script src="combat-ui.js"></script>
+<script src="cats.js"></script>
+<script src="crew-ui.js"></script>
+<script src="fleet-ui.js"></script>
+<script src="repairs.js"></script>
+<script src="paws.js"></script>
+<script src="seats.js"></script>
+<script>
+(function () {
+  var $ = function (id) { return document.getElementById(id); };
+  var EFF = { ok: 1, damaged: 0.5, offline: 0 };
+  var TITLES = { align: 'follow the red dot', sequence: 'press the paw pads', freq: 'match the purr', wires: 'untangle the yarn', purge: 'clear the hairball' };
+
+  var world = null, last = null, lastAt = 0, info = null;
+  var tasks = [], selectedId = null, mountedId = null, unmount = null;
+  var taskState = {}, sent = {};
+  var SYS = ['engines', 'sensors', 'weapons', 'shields'];
+  var PSTYLE = { engines: ['', ''], sensors: ['c3', 'c3'], weapons: ['cr', 'c5'], shields: ['cb', 'c4'] };   // [slider thumb class, bar class]
+  var held = { engines: false, sensors: false, weapons: false, shields: false };   // don't fight the user's own slider drag
+  var beams = [];
+  var hitTimer = null;
+
+  function cap(s) { return s.charAt(0).toUpperCase() + s.slice(1); }
+  function clamp(v, lo, hi) { return Math.min(hi, Math.max(lo, v)); }
+
+  // ------------------------------------------------------------ networking
+  var net = Net.connect('engineering', Object.assign(FleetUI.handlers('engineering'), Seats.handlers, {
+    status: function (ok) {
+      var pill = $('link');
+      pill.textContent = ok ? 'Connected' : 'Lost contact';
+      pill.classList.toggle('bad', !ok);
+      $('overlay').classList.toggle('show', !ok);
+      if (ok) { sent = {}; mountedId = null; }   // after a reconnect, rebuild the task from what the server says
+    },
+    init: function (m) { world = m.world; info = m.mission; CrewUI.init(m); Seats.init(m); FleetUI.init(info); RADAR_R = info.fleet ? 380 : 300; mui.init(m); },
+    state: function (m) {
+      last = m; lastAt = performance.now();
+      CrewUI.state(m); Seats.state(m);
+      autoplay();
+      FleetUI.state(m);
+      mui.state(m);
+      if (!world) return;
+      var p = m.power, total = 0;
+      SYS.forEach(function (k) { showPower(k, p[k], m.systems[k]); total += p[k]; });
+      var budget = world.powerBudget;
+      $('budV').textContent = total + ' / ' + budget;
+      $('budBar').style.width = Math.min(100, total / budget * 100) + '%';
+
+      var eng = m.systems.engines;
+      $('rImp').textContent = eng === 'offline' ? 'offline' : p.engines + '%' + (eng === 'damaged' ? '  (damaged)' : '');
+      $('rImp').className = 'v' + (eng === 'ok' ? '' : ' warn');
+      renderMission(m);
+      renderTactical(m);
+      $('rTop').textContent = (world.maxSpeed * p.engines / 100 * EFF[eng]).toFixed(1) + ' u/s';
+      var sen = $('rSen');
+      sen.textContent = m.sensor.range + ' u' + (m.sensor.nebula ? '  (cloud)' : '');
+      sen.className = 'v' + (m.sensor.nebula || m.systems.sensors !== 'ok' ? ' warn' : '');
+      updateTimer();
+    },
+    tasks: function (m) {
+      tasks = m.tasks;
+      var busy = Seats.cat('engineering') && tasks.filter(function (t) { return t.cat; })[0];      // a cat is on this one: show that
+      if (busy) selectedId = busy.id;
+      else if (!tasks.some(function (t) { return t.id === selectedId; })) selectedId = tasks.length ? tasks[0].id : null;
+      renderDamage();
+    },
+    beam: function (m) {
+      m.until = performance.now() + (m.from === 'p' ? 350 : 450); beams.push(m);
+      if (m.from === 'p') Sound.swipe();
+    },
+    cev: function (m) {
+      switch (m.ev) {
+        case 'contact': if (m.calm) Sound.warn(); else Sound.alarm(); break;
+        case 'enemyLaunch': Sound.warn(); break;
+        case 'playerLaunch': Sound.torpedo(); break;
+        case 'shieldHit': Fx.shield(); break;
+        case 'enemyHit': Sound.thud(); break;
+        case 'dodged': Sound.success(); break;
+        case 'intercept': Sound.success(); break;
+        case 'kill': Sound.boom(); break;
+        default: FleetUI.cev(m);
+      }
+    },
+    fireDenied: function (m) {
+      var msg = CombatUI.denyText(world, m);
+      if (m.reason === 'cooldown') return;
+      Sound.error();
+      if (msg) tacNote(msg);
+    },
+    hit: function (m) {
+      Fx.hit(m);
+      lastKlaxon = Date.now();   // the hit already sounded the alarm; the klaxon repeats 9s from now
+      $('hitNote').textContent = m.text;
+      clearTimeout(hitTimer);
+      hitTimer = setTimeout(function () { $('hitNote').textContent = ''; }, 8000);
+    }
+  }));
+  CrewUI.mount('engineering');
+  FleetUI.comms(document.querySelector('.side'), 'tall');
+  var mui = MissionUI.create('engineering', function (msg) { net.send(msg); });
+  Seats.mount('engineering', function (msg) { net.send(msg); }, function (m) {
+    if (m.k === 'power') return function () { return Paws.thumb($('ps-' + m.s)); };
+    if (m.k === 'fire') return $({ swipe: 'fireP', torpedo: 'fireT', defense: 'fireD' }[m.w]);
+    return null;
+  });
+
+  // hull, clock and the current objective: engineering can speed scans up with sensor power
+  function renderMission(m) {
+    if (!info) return;
+    var ms = m.mission, n = info.stages.length, idx = Math.min(ms.stage, n - 1);
+    var stage = info.stages[idx], scan = stage.kind === 'scan';
+    var hull = $('rHull');
+    hull.textContent = Math.round(m.hull) + '%';
+    hull.className = 'v' + (m.hull < 40 ? ' warn' : '');
+    var clock = $('rClock');
+    clock.textContent = ms.status === 'briefing' ? 'standing by' : MissionUI.clockText(ms) + (ms.timeLeft === null ? ' (no limit)' : '');
+    clock.className = 'v' + (MissionUI.clockLow(ms, 120) ? ' warn' : '');
+    $('rObjK').textContent = info.calm ? (stage.roam ? 'Free roam' : 'Lesson ' + stage.lessonNo + ' of ' + stage.lessonTotal) : 'Objective ' + (idx + 1) + ' of ' + n;
+    if (stage.kind === 'combat') scan = false;
+    var txt = '---', cls = '', hint = '';
+    if (ms.status === 'active') {
+      switch (ms.activity) {
+        case 'working':
+          txt = (scan ? 'Scanning ' : 'Docking ') + Math.round(ms.progress * 100) + '%'; cls = ' good';
+          if (scan) hint = 'Scanning. More power to the whiskers makes it faster.';
+          break;
+        case 'fighting': txt = info.calm ? 'squeaky toys' : 'fighting the Pack'; cls = ' warn'; hint = 'Claws out, hackles up. Call torpedo bearings to the pilot.'; break;
+        case 'slow_down': txt = 'helm too fast'; cls = ' warn'; break;
+        case 'no_power': txt = 'needs whiskers'; cls = ' warn'; hint = 'We are close enough to scan but the whiskers are down or have no power. Fix it!'; break;
+        default:
+          if (stage.locate) { var sg = ms.signal; txt = sg === null || sg === undefined ? 'searching' : 'signal ' + Math.round(sg * 100) + '%'; hint = 'Hunting something hidden. More power to the whiskers lets the pilot feel it from further out.'; }
+          else txt = 'en route to ' + stage.sectorLabel;
+      }
+    }
+    if (ms.status === 'active' && stage.kind === 'power') {
+      var pw = m.power[stage.system];
+      txt = ms.activity === 'working' ? 'holding ' + Math.round(ms.progress * 100) + '%' : 'raise ' + CombatUI.sysLow(stage.system) + ' to ' + stage.min + '%';
+      cls = ms.activity === 'working' ? ' good' : ' warn';
+      hint = 'Lesson: set ' + CombatUI.sys(stage.system) + ' to ' + stage.min + '% or more (now ' + pw + '%) and hold it for a few seconds.';
+    } else if (ms.status === 'active' && stage.kind === 'drill') { txt = 'practice repair'; cls = ' warn'; hint = 'Open the repair below and fix the pretend fault. No clock.'; }
+    else if (ms.status === 'active' && stage.roam && ms.activity !== 'working') txt = 'free roam';
+    if (m.fleet && ms.status === 'active') {
+      var fh = FleetUI.headline(m);
+      $('rObjK').textContent = fh.kick; txt = fh.title; cls = fh.warn ? ' warn' : '';
+      if (fh.fuse) { clock.textContent = fh.fuse.toLowerCase() + ' ' + MissionUI.fmt(fh.secs); clock.className = 'v warn'; }
+      hint = (FleetUI.warning(m) || fh.help) + '.  Fleet ' + m.fleet.str + '%, ' + (m.fleet.ph === 'muster' ? 'nobody in sight yet.' : m.fleet.foes + ' of the Pack left.');
+    }
+    var obj = $('rObj');
+    obj.textContent = txt;
+    obj.className = 'v' + cls;
+    $('scanHint').textContent = hint;
+  }
+
+  function buildPower() {
+    var grid = $('pgrid');
+    SYS.forEach(function (k) {
+      var cell = document.createElement('div');
+      cell.innerHTML =
+        '<div class="field-label"><span>' + CombatUI.sys(k) + '<em id="st-' + k + '"></em></span><span class="v" id="pv-' + k + '">0%</span></div>' +
+        '<div class="bar ' + PSTYLE[k][1] + '"><i id="pb-' + k + '"></i></div>' +
+        '<input type="range" id="ps-' + k + '" class="' + PSTYLE[k][0] + '" min="0" max="100" step="5" value="0">';
+      grid.appendChild(cell);
+      var el = cell.querySelector('input');
+      el.addEventListener('input', function () { net.send({ t: 'power', system: k, value: Number(el.value) }); });
+      el.addEventListener('pointerdown', function () { held[k] = true; });
+    });
+    window.addEventListener('pointerup', function () { SYS.forEach(function (k) { held[k] = false; }); });
+  }
+  function showPower(k, val, status) {
+    $('pv-' + k).textContent = val + '%';
+    $('pb-' + k).style.width = val + '%';
+    if (!held[k]) $('ps-' + k).value = val;
+    $('st-' + k).textContent = status === 'ok' ? '' : (status === 'damaged' ? 'damaged' : 'offline');
+  }
+  buildPower();
+
+  // ------------------------------------------------------------ tactical
+  var radar = $('radar'), rctx = radar.getContext('2d'), RADAR_R = 300;
+  var noteText = '', noteUntil = 0;
+  function tacNote(t) { noteText = t; noteUntil = Date.now() + 1800; if (last) renderTactical(last); }
+  function norm(a) { return ((a % 360) + 360) % 360; }
+  function pad3(n) { n = Math.round(n); return (n < 100 ? (n < 10 ? '00' : '0') : '') + n; }
+  function renderPlotPanel(m) {
+    var on = !!m.fleet && !tasks.length && m.mission.status === 'active';
+    $('dcPanel').classList.toggle('plotting', on);
+    if (!m.fleet || !on) { if ($('dcHdr').textContent !== 'Repairs') $('dcHdr').textContent = 'Repairs'; return; }
+    var h = FleetUI.headline(m);
+    $('dcHdr').textContent = 'Battle plot  \u2022  ' + (FleetUI.warning(m) || h.title + '  \u2022  ' + h.help) + (h.fuse ? '  \u2022  ' + h.fuse + ' ' + MissionUI.fmt(h.secs) : '');
+  }
+  function renderTactical(m) {
+    renderPlotPanel(m);
+    var tacOnline = (m.stations || []).indexOf('tactical') >= 0;   // a tactical station has the weapons: engineering sticks to power and repairs
+    var c = tacOnline ? null : m.combat;
+    $('tacPanel').style.display = c ? '' : 'none';
+    $('reactorPanel').style.display = c ? 'none' : '';
+    if (!c) return;
+    var fo = m.fleet ? FleetUI.headline(m) : null;
+    $('tacHdr').textContent = 'Hull ' + Math.round(m.hull) + '%  •  ' + (fo ? (fo.fuse ? fo.fuse + ' ' + MissionUI.fmt(fo.secs) + '  •  ' : '') + fo.title : MissionUI.clockText(m.mission));
+    var w = world, tg = CombatUI.pick(m, w, 'swipe'), tt = CombatUI.pick(m, w, 'torpedo');
+    if (tg) {
+      var e = tg.e, brg = norm(Math.atan2(e.x - m.ship.x, -(e.y - m.ship.y)) * 180 / Math.PI);
+      $('tgtName').textContent = (tg.selected ? '\u25b8 ' : '') + e.name;
+      $('tgtRng').textContent = Math.round(tg.d) + ' u  •  ' + (tg.problem === 'arc' ? 'out of reach' : tg.problem === 'mask' ? 'go to its ' + e.side : pad3(brg) + '°');
+      $('tgtRng').className = 'v' + (tg.problem ? ' warn' : '');
+      $('tgtHullV').textContent = e.hull;
+      $('tgtHullBar').style.width = e.hull / e.hullMax * 100 + '%';
+      $('tgtShV').textContent = e.shieldMax ? e.shield : '-';
+      $('tgtShBar').style.width = e.shieldMax ? e.shield / e.shieldMax * 100 + '%' : '0';
+    }
+    var ss = m.systems.shields;
+    $('myShV').textContent = ss === 'offline' ? 'offline' : m.shield + ' / ' + w.shieldMax;
+    $('myShBar').style.width = m.shield / w.shieldMax * 100 + '%';
+
+    var off = m.systems.weapons === 'offline';
+    var inRange = tg && !tg.problem, canP = !off && c.charge >= w.swipeCost && inRange;
+    $('phStat').textContent = off ? 'offline' : !inRange ? (tg && tg.problem === 'mask' ? 'hull in the way' : tg && tg.problem === 'arc' ? 'wrong angle' : 'out of range') : c.charge >= w.swipeCost ? 'ready' : 'charging';
+    $('phCharge').style.width = c.charge + '%';
+    $('fireP').classList.toggle('dim', !canP);
+    var canT = !off && c.stock > 0 && c.tubeCd <= 0 && tt && !tt.problem;
+    $('tpStat').textContent = off ? 'offline' : c.stock <= 0 ? 'none left' : c.tubeCd > 0 ? 'reload ' + Math.ceil(c.tubeCd) + 's  (' + c.stock + ' left)' : tt && tt.problem ? (tt.problem === 'mask' ? 'hull in the way' : tt.problem === 'arc' ? 'wrong angle' : 'out of range') : 'ready  (' + c.stock + ' left)';
+    $('fireT').classList.toggle('dim', !canT);
+    var near = null, nd = 1e9;
+    c.torps.forEach(function (t) { if (t.o !== 'e') return; var d = Math.hypot(t.x - m.ship.x, t.y - m.ship.y); if (d < nd) { nd = d; near = t; } });
+    var canD = !off && near && nd <= w.pdRange && c.charge >= w.pdCost;
+    $('pdStat').textContent = off ? 'offline' : !near ? 'no torpedo' : nd > w.pdRange ? 'in ' + Math.ceil((nd - w.pdRange) / near.speed) + 's' : c.charge >= w.pdCost ? 'FIRE!' : 'charging';
+    $('fireD').classList.toggle('dim', !canD);
+
+    // call out incoming torpedoes so the pilot can dodge: bearing and rough arrival time
+    var inc = null, id = 1e9;
+    c.torps.forEach(function (t) { if (t.o !== 'e') return; var d = Math.hypot(t.x - m.ship.x, t.y - m.ship.y); if (d < id) { id = d; inc = t; } });
+    var el = $('incoming');
+    if (inc) {
+      el.textContent = 'Torpedo ' + pad3(norm(Math.atan2(inc.x - m.ship.x, -(inc.y - m.ship.y)) * 180 / Math.PI)) + '° in ' + Math.ceil(id / inc.speed) + 's. Call it!';
+      el.className = 'incoming bad';
+    } else if (Date.now() < noteUntil) { el.textContent = noteText; el.className = 'incoming bad'; }
+    else { el.innerHTML = '&nbsp;'; el.className = 'incoming'; }
+  }
+
+  function fire(w) { net.send({ t: 'fire', weapon: w }); }
+  $('fireP').addEventListener('pointerdown', function (e) { e.preventDefault(); fire('swipe'); });
+  $('fireT').addEventListener('pointerdown', function (e) { e.preventDefault(); fire('torpedo'); });
+  $('fireD').addEventListener('pointerdown', function (e) { e.preventDefault(); fire('defense'); });
+  window.addEventListener('keydown', function (e) {
+    if (e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
+    var k = e.key.toLowerCase();
+    if (k === 'q') fire('swipe');
+    else if (k === 'e') fire('torpedo');
+    else if (k === 'r') fire('defense');
+    else if (k === 'tab' && last && last.combat && !(last.stations || []).includes('tactical')) { e.preventDefault(); net.send({ t: 'target', next: true }); }
+    else if (k === 'c' && last && last.combat) net.send({ t: 'target', id: 0 });
+  });
+
+  var bigplot = $('bigplot'), bctx = bigplot.getContext('2d'), BIG_R = 330;
+  function drawRadar() {
+    requestAnimationFrame(drawRadar);
+    if (!last) return;
+    if (last.combat) plot(radar, rctx, RADAR_R, true);
+    if (last.fleet && bigplot.clientWidth) plot(bigplot, bctx, BIG_R, false);
+  }
+  // click a hostile on the battle plot to lock it (when there is no tactical station to do it)
+  bigplot.addEventListener('pointerdown', function (ev) {
+    if (!last || !last.combat || (last.stations || []).indexOf('tactical') >= 0) return;
+    var rc = bigplot.getBoundingClientRect(), sc = Math.min(rc.width, rc.height) / 2 / BIG_R, best = null, bd = 30;
+    last.combat.enemies.forEach(function (e) { var d = Math.hypot(rc.width / 2 + (e.x - last.ship.x) * sc - (ev.clientX - rc.left), rc.height / 2 + (e.y - last.ship.y) * sc - (ev.clientY - rc.top)); if (d < bd) { bd = d; best = e; } });
+    net.send({ t: 'target', id: best ? best.id : 0 });
+  });
+  function plot(cv, ctx, range, small) {
+    var dpr = window.devicePixelRatio || 1, W = cv.clientWidth, H = cv.clientHeight;
+    if (!W || !H) return;
+    if (cv.width !== Math.round(W * dpr) || cv.height !== Math.round(H * dpr)) { cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); }
+    var c = last.combat || { enemies: [], torps: [], target: 0 }, sc = Math.min(W, H) / 2 / range, cx = W / 2, cy = H / 2;
+    var dt = Math.min((performance.now() - lastAt) / 1000, 0.25), sh = last.ship;
+    var srad = sh.heading * Math.PI / 180;
+    var sx = sh.x + Math.sin(srad) * sh.speed * dt, sy = sh.y - Math.cos(srad) * sh.speed * dt;
+    var X = function (x) { return cx + (x - sx) * sc; }, Y = function (y) { return cy + (y - sy) * sc; };
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.fillStyle = C('chart'); ctx.fillRect(0, 0, W, H);
+    ctx.strokeStyle = C('grid', 0.2); ctx.lineWidth = 1;
+    [100, 200, 300].forEach(function (r) { ctx.beginPath(); ctx.arc(cx, cy, r * sc, 0, 7); ctx.stroke(); });
+    ctx.beginPath(); ctx.moveTo(cx, 0); ctx.lineTo(cx, H); ctx.moveTo(0, cy); ctx.lineTo(W, cy); ctx.stroke();
+    ctx.fillStyle = C('grid', 0.6); ctx.font = Look.font(10); ctx.textAlign = 'center'; ctx.fillText('N', cx, 10);
+    CombatUI.drawArcs(ctx, cx, cy, sc, srad, world, 1);
+    ctx.strokeStyle = C('info', 0.45); ctx.setLineDash([3, 4]);   // our swipe reach
+    ctx.beginPath(); ctx.arc(cx, cy, world.swipeRange * sc, 0, 7); ctx.stroke(); ctx.setLineDash([]);
+    ctx.strokeStyle = C('soft', 0.5); ctx.beginPath(); ctx.arc(cx, cy, world.pdRange * sc, 0, 7); ctx.stroke();   // point-defense ring
+
+    var pk = CombatUI.pick(last, world, 'swipe');
+    var fv = { X: X, Y: Y, sc: sc, small: small };
+    if (last.fleet) FleetUI.under(ctx, fv);
+    c.enemies.forEach(function (e) {
+      var picked = c.target === e.id || (!c.target && pk && pk.e.id === e.id), dt_ = CombatUI.detail(last, e, picked);
+      if (e.beam && dt_.rings) { ctx.strokeStyle = C('foe', 0.45); ctx.setLineDash([3, 4]);   // its swipe reach
+        ctx.beginPath(); ctx.arc(X(e.x), Y(e.y), e.beam * sc, 0, 7); ctx.stroke(); ctx.setLineDash([]); }
+      CombatUI.drawEnemy(ctx, e, X(e.x), Y(e.y), { size: !small ? 0.8 : last.fleet ? 0.5 : 0.6, bw: !small ? 34 : last.fleet ? 20 : 30, font: small ? 9 : 12, label: dt_.label, bars: dt_.bars, selected: picked });
+    });
+    c.torps.forEach(function (t) {
+      var rad = t.heading * Math.PI / 180, tx = X(t.x + Math.sin(rad) * t.speed * dt), ty = Y(t.y - Math.cos(rad) * t.speed * dt);
+      if (t.o === 'a' || t.o === 'x') { ctx.fillStyle = t.o === 'a' ? C('ally') : C('foe2'); ctx.fillRect(tx - 1, ty - 1, small ? 2 : 3, small ? 2 : 3); return; }
+      var mine = t.o === 'p';
+      ctx.fillStyle = mine ? C('info') : C('hot');
+      ctx.beginPath(); ctx.arc(tx, ty, mine ? 2.5 : 3.5, 0, 7); ctx.fill();
+      if (!mine) { ctx.strokeStyle = C('hot', 0.6); ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(tx, ty, 6 + ((performance.now() / 500) % 1) * 6, 0, 7); ctx.stroke(); }
+    });
+    var tnow = performance.now();
+    beams = beams.filter(function (b) { return b.until > tnow; });
+    beams.forEach(function (b) {
+      ctx.strokeStyle = b.from === 'p' ? C('order') : C('hot'); ctx.lineWidth = b.from === 'p' ? 2.5 : 1.8;
+      ctx.beginPath(); ctx.moveTo(X(b.x1), Y(b.y1)); ctx.lineTo(X(b.x2), Y(b.y2)); ctx.stroke();
+    });
+    if (last.fleet) FleetUI.over(ctx, fv);
+    ctx.save(); ctx.translate(cx, cy); ctx.rotate(srad);
+    ctx.fillStyle = C('us'); ctx.beginPath(); ctx.moveTo(0, -8); ctx.lineTo(5.5, 7); ctx.lineTo(0, 4); ctx.lineTo(-5.5, 7); ctx.closePath(); ctx.fill();
+    ctx.restore();
+  }
+  requestAnimationFrame(drawRadar);
+
+  // Presence: tell the server somebody is at this console. The server decides manned/unmanned
+  // (the bridge banner uses the same flag), and while a repair waits with nobody here we sound
+  // the klaxon every 9 seconds so it carries through the house.
+  // The pings themselves come from seats.js.
+  var lastKlaxon = 0;
+  setInterval(function () {
+    if (!tasks.length || !last || last.mission.status !== 'active' || last.mission.paused || last.engineerPresent) return;
+    if (tasks.every(function (t) { return t.calm; })) return;   // practice faults never sound the klaxon
+    var now = Date.now();
+    if (now - lastKlaxon > 9000) { lastKlaxon = now; Sound.alarm(); }
+  }, 1000);
+
+  // ------------------------------------------------------------ damage control
+  function current() {
+    for (var i = 0; i < tasks.length; i++) if (tasks[i].id === selectedId) return tasks[i];
+    return null;
+  }
+
+  // ---- a cat on its own in here works the real puzzle with its paw (paws.js). The server says when it will be done.
+  var stopPlay = null, playing = '', solved = 0;
+  function clock() { return !last ? 0 : last.mission.paused ? last.time : last.time + Math.min((performance.now() - lastAt) / 1000, 0.25); }
+  function autoplay() {
+    var t = current(), on = Seats.cat('engineering') && last && last.mission.status === 'active' && !last.mission.paused;
+    if (!on && solved && t && t.id === solved) { solved = 0; finish(t); }                                       // taken over just as it finished
+    var want = on && t && t.cat && unmount && mountedId === t.id ? t.id + ':' + t.cat.s : '';
+    if (want === playing) return;
+    if (stopPlay) { stopPlay(); stopPlay = null; }
+    playing = want;
+    if (want) stopPlay = Paws.play(t, $('puzzle'), Seats.arm(), clock);
+  }
+  function unmountPuzzle() {
+    if (stopPlay) { stopPlay(); stopPlay = null; } playing = '';
+    if (unmount) { try { unmount(); } catch (e) {} }
+    unmount = null;
+  }
+
+  function renderDamage() {
+    var body = $('dcBody'), tabs = $('tabs');
+    tabs.innerHTML = '';
+    if (tasks.length > 1) {
+      tasks.forEach(function (t) {
+        var b = document.createElement('button');
+        b.className = 'btn' + (t.id === selectedId ? '' : ' c3');
+        b.textContent = CombatUI.sys(t.system) + (t.status === 'critical' ? ' !' : '');
+        b.onclick = function () { selectedId = t.id; renderDamage(); };
+        tabs.appendChild(b);
+      });
+    }
+    var task = current();
+    if (!task) {
+      unmountPuzzle(); mountedId = null;
+      body.innerHTML = '<div class="nominal"><div>Nothing is broken<small>Enjoy it</small></div></div>';
+      return;
+    }
+    if (mountedId !== task.id) {
+      unmountPuzzle();
+      mountedId = task.id;
+      body.innerHTML =
+        '<div class="task-head"><div class="task-title">' + CombatUI.sys(task.system) + ': ' + TITLES[task.type] + '</div>' +
+        '<div class="task-timer" id="timerTxt"></div></div>' +
+        '<div class="bar timer" id="timerBar"><i id="timerFill"></i></div>' +
+        '<div id="puzzle"></div>';
+      var mount = Repairs[task.type] || Repairs.sequence;
+      unmount = mount(task, $('puzzle'), function () { finish(task); }, taskState);
+    }
+    autoplay();
+    updateTimer();
+  }
+
+  function updateTimer() {
+    var task = current();
+    if (!task || !last || !$('timerTxt')) return;
+    var left = task.deadlineAt - last.time;
+    var crit = !task.calm && (task.status === 'critical' || left <= 0);
+    $('timerTxt').textContent = task.calm ? 'Practice repair: no time limit' : crit ? 'Offline. Fix it now!' : Math.ceil(left) + 's to fix it';
+    $('timerTxt').className = 'task-timer' + (crit ? ' crit' : '');
+    $('timerBar').className = 'bar timer' + (crit ? ' crit' : '');
+    $('timerFill').style.width = task.calm ? '100%' : crit ? '100%' : clamp(left / (task.deadlineAt - task.startedAt), 0, 1) * 100 + '%';
+  }
+
+  function finish(task) {
+    if (sent[task.id]) return;
+    if (Seats.cat('engineering')) solved = task.id;          // the cat did it: the server knows, and will clear it in a moment
+    else { sent[task.id] = true; net.send({ t: 'taskDone', id: task.id }); }
+    Sound.purr();
+    unmountPuzzle();
+    var el = $('puzzle');
+    if (el) el.innerHTML = '<div class="nominal"><div>Fixed<small>' + (Seats.cat('engineering') ? Seats.name('engineering') + ' would like that noted' : 'Telling the bridge...') + '</small></div></div>';
+  }
+
+  // the five repair puzzles live in repairs.js
+
+  window.addEventListener('keydown', function (e) {
+    if (e.key.toLowerCase() === 'f' && !e.ctrlKey && !e.metaKey && e.target.tagName !== 'INPUT') {
+      if (document.fullscreenElement) document.exitFullscreen();
+      else document.documentElement.requestFullscreen();
+    }
+  });
+
+  renderDamage();
+})();
+</script>
+</body>
+</html>

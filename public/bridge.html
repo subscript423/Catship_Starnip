@@ -1,0 +1,803 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bridge</title>
+<link rel="stylesheet" href="base.css">
+<style>
+  .main { grid-template-columns: 1fr 310px; }
+  .col { display: flex; flex-direction: column; gap: var(--gap); min-height: 0; min-width: 0; }
+  .maphead { display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px; }
+  .maphead h2 { margin: 0; }
+  .maphead .btn { padding: 3px 14px; font-size: 13px; }
+  .mapwrap { flex: 1; position: relative; min-height: 0; background: var(--chart); border-radius: 6px; overflow: hidden; }
+  #map { position: absolute; inset: 0; width: 100%; height: 100%; cursor: crosshair; }
+  .overlay {
+    position: absolute; inset: 0; display: none; align-items: center; justify-content: center;
+    background: rgba(0,0,0,0.72); color: var(--bad); font-size: 30px; text-align: center; padding: 20px;
+  }
+  .overlay.show { display: flex; animation: blink 1.2s steps(2) infinite; }
+  .alert {
+    position: absolute; left: 0; right: 0; top: 0; display: none; padding: 8px 14px; text-align: center;
+    background: var(--bad); color: var(--ink); font-size: 17px; z-index: 2;
+  }
+  .alert.show { display: block; animation: blink 1s steps(2) infinite; }
+  .alert.show.manned { animation: none; background: var(--warnbg); }
+  .objbar {
+    display: grid; grid-template-columns: minmax(0, 1fr) 240px 112px; gap: 14px; align-items: center;
+    background: #100c1a; border-radius: 8px; padding: 6px 12px; margin-bottom: 6px;
+  }
+  .obj-k { display: block; font-size: 11px; color: var(--dim); }
+  .obj-t { display: block; font-size: 17px; color: var(--strong); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .obj-prog { height: 12px; background: var(--well); border-radius: 6px; overflow: hidden; }
+  .obj-prog > i { display: block; height: 100%; width: 0; background: var(--info); transition: width 0.15s linear; }
+  .obj-prog > i.sig { background: var(--quiet); transition: width 0.4s linear; }
+  .obj-stat { margin-top: 3px; font-size: 12px; color: var(--info); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .obj-stat.warn { color: var(--bad); }
+  .obj-clock { text-align: right; }
+  .obj-clock b { display: block; font-size: 26px; font-weight: normal; line-height: 1; color: var(--value); font-variant-numeric: tabular-nums; }
+  .obj-clock b.low { color: var(--bad); animation: blink 1s steps(2) infinite; }
+  .obj-clock span { font-size: 12px; color: var(--dim); }
+  .obj-clock span.warn { color: var(--bad); }
+  .threat {
+    position: absolute; left: 0; right: 0; bottom: 0; display: none; padding: 7px 14px; text-align: center;
+    background: var(--bad); color: var(--ink); font-size: 17px; z-index: 2;
+  }
+  .threat.show { display: block; animation: blink 0.7s steps(2) infinite; }
+  .threat.calm { animation: none; background: var(--warnbg); }
+  .turn-row { display: flex; gap: 6px; margin-top: 4px; }
+  .turn-row .btn { flex: 1; padding: 5px 8px; }
+</style>
+<script src="names.js"></script>
+<script src="look.js"></script>
+</head>
+<body>
+<div class="deck">
+  <div class="side"></div>
+
+  <div class="top">
+    <div class="title"></div>
+    <div class="pill-status bad" id="link">Connecting</div>
+  </div>
+
+  <div class="main">
+    <div class="panel orange">
+      <div class="maphead">
+        <h2>Chart</h2>
+        <button class="btn c3" id="viewBtn" title="Z">View: Sector</button>
+      </div>
+      <div class="objbar">
+        <div><span class="obj-k" id="objK">Objective</span><span class="obj-t" id="objT">Awaiting orders</span></div>
+        <div><div class="obj-prog"><i id="objFill"></i></div><div class="obj-stat" id="objStat">&nbsp;</div></div>
+        <div class="obj-clock"><b id="clock">--:--</b><span id="hullTxt">Hull ---</span></div>
+      </div>
+      <div class="mapwrap">
+        <canvas id="map"></canvas>
+        <div class="alert" id="alert"></div>
+        <div class="threat" id="threat"></div>
+        <div class="overlay" id="overlay">Lost contact with the ship<br>Reconnecting...</div>
+      </div>
+    </div>
+
+    <div class="col">
+      <div class="panel blue">
+        <h2>Helm</h2>
+        <div class="field-label"><span>Course</span><span class="v" id="hdgSet">000&deg;</span></div>
+        <input type="range" id="hdgSlider" min="0" max="359" step="1" value="0">
+        <div class="turn-row">
+          <button class="btn c2" id="portBtn">&#9668; Port 15&deg;</button>
+          <button class="btn c2" id="stbdBtn">Stbd 15&deg; &#9658;</button>
+        </div>
+        <div class="field-label"><span>Speed</span><span class="v" id="thrSet">0%</span></div>
+        <input type="range" id="thrSlider" class="c3" min="0" max="100" step="5" value="0">
+        <div class="btn-row">
+          <button class="btn red" data-thr="0">All stop</button>
+          <button class="btn c4" data-thr="25">&frac14;</button>
+          <button class="btn c4" data-thr="50">&frac12;</button>
+          <button class="btn" data-thr="100">Full</button>
+        </div>
+      </div>
+
+      <div class="panel sky">
+        <h2>Navigation</h2>
+        <div class="readouts" id="navOut">
+          <span class="k">Heading</span><span class="v" id="rHdg">---</span>
+          <span class="k onDial">Speed</span><span class="v onDial" id="rSpd">---</span>
+          <span class="k">Sector</span><span class="v" id="rSec">---</span>
+          <span class="k nf nc">Position</span><span class="v nf nc" id="rPos">---</span>
+          <span class="k nf nc">Whiskers reach</span><span class="v nf nc" id="rSen">---</span>
+          <span class="k nf">Zoomies</span><span class="v nf" id="rEng">---</span>
+          <span class="k nf">Whiskers</span><span class="v nf" id="rSpw">---</span>
+          <span class="k onDial">Hackles</span><span class="v onDial" id="rShd">---</span>
+        </div>
+      </div>
+
+      <div class="panel coach" id="coach"></div>
+      <div class="panel fleet" id="fleet" style="display:none"></div>
+
+      <div class="panel logp">
+        <h2>Ship's Log</h2>
+        <div class="log" id="log"></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script src="net.js"></script>
+<script src="audio.js"></script>
+<script src="music.js"></script>
+<script src="coach.js"></script>
+<script src="mission-ui.js"></script>
+<script src="combat-ui.js"></script>
+<script src="cats.js"></script>
+<script src="crew-ui.js"></script>
+<script src="fleet-ui.js"></script>
+<script src="paws.js"></script>
+<script src="seats.js"></script>
+<script>
+(function () {
+  var $ = function (id) { return document.getElementById(id); };
+  var canvas = $('map');
+  var ctx = canvas.getContext('2d');
+
+  var world = null;          // set by server 'init'
+  var info = null;           // mission info from 'init': objectives, ranges, time limit
+  var st = null;             // last 'state' message
+  var stAt = 0;              // performance.now() when st arrived
+  var synced = false;        // have we adopted the server's helm settings yet?
+  var pois = new Map();
+  var tasks = [];            // active repair tasks (the bridge only needs the alert, not the puzzle)
+  var trail = [];
+  var view = 'sector';
+  var helm = { heading: 0, throttle: 0 };
+  var dpr = 1;
+  var beams = [];            // swipe flashes: { from, x1, y1, x2, y2, until }
+  var wasCombat = false, prevView = 'sector';
+
+  var COLORS = {
+    starbase: C('info'), nebula: C('soft'), asteroids: C('strong'), derelict: C('strong'),
+    anomaly: C('soft'), planet: C('planet'), beacon: C('order')
+  };
+
+  // ------------------------------------------------------------ helpers
+  function clamp(v, lo, hi) { return Math.min(hi, Math.max(lo, v)); }
+  function norm(a) { return ((a % 360) + 360) % 360; }
+  function pad3(n) { n = Math.round(n); return (n < 100 ? (n < 10 ? '00' : '0') : '') + n; }
+  function rng(seed) {
+    return function () {
+      seed |= 0; seed = seed + 0x6D2B79F5 | 0;
+      var t = Math.imul(seed ^ seed >>> 15, 1 | seed);
+      t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+      return ((t ^ t >>> 14) >>> 0) / 4294967296;
+    };
+  }
+  function hash(str) { var h = 0; for (var i = 0; i < str.length; i++) h = (h * 31 + str.charCodeAt(i)) | 0; return h; }
+
+  var stars = [];
+  (function () { var r = rng(7); for (var i = 0; i < 900; i++) stars.push([r(), r(), r()]); })();
+
+  // ------------------------------------------------------------ fog of war
+  var fogCanvas = null, fogCtx = null, fogImg = null, fogDirty = false;
+
+  function setupFog(grid) {
+    fogCanvas = document.createElement('canvas');
+    fogCanvas.width = fogCanvas.height = grid;
+    fogCtx = fogCanvas.getContext('2d');
+    fogImg = fogCtx.createImageData(grid, grid);
+    var fc = C('fog').match(/\d+/g);
+    for (var i = 0; i < grid * grid; i++) {
+      var o = i * 4;
+      fogImg.data[o] = fc[0]; fogImg.data[o + 1] = fc[1]; fogImg.data[o + 2] = fc[2]; fogImg.data[o + 3] = 250;
+    }
+    fogDirty = true;
+  }
+  function revealCell(i) { fogImg.data[i * 4 + 3] = 0; fogDirty = true; }
+
+  // ------------------------------------------------------------ log
+  function addLog(entry) {
+    var el = $('log');
+    var near = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
+    var row = document.createElement('div');
+    row.className = 'row ' + (entry.level || 'info');
+    var at = document.createElement('span');
+    at.className = 'at';
+    var s = Math.floor(entry.at);
+    at.textContent = ('0' + Math.floor(s / 60)).slice(-2) + ':' + ('0' + (s % 60)).slice(-2);
+    row.appendChild(at);
+    row.appendChild(document.createTextNode(entry.msg));
+    el.appendChild(row);
+    while (el.children.length > 80) el.removeChild(el.firstChild);
+    if (near) el.scrollTop = el.scrollHeight;
+  }
+
+  function prepPoi(p) {
+    if (p.type === 'asteroids') {
+      var r = rng(hash(p.id)), dots = [];
+      for (var i = 0, n = Math.round(p.r * 0.23); i < n; i++) {   // density stays the same however big the field
+        var a = r() * Math.PI * 2, d = Math.sqrt(r()) * p.r;
+        dots.push([Math.cos(a) * d, Math.sin(a) * d, 1 + r() * 2]);
+      }
+      p._dots = dots;
+    }
+    pois.set(p.id, p);
+  }
+
+  // ------------------------------------------------------------ networking
+  var net = Net.connect('bridge', Object.assign(FleetUI.handlers('bridge'), Seats.handlers, {
+    status: function (ok) {
+      var pill = $('link');
+      pill.textContent = ok ? 'Connected' : 'Lost contact';
+      pill.classList.toggle('bad', !ok);
+      $('overlay').classList.toggle('show', !ok);
+    },
+    init: function (m) {
+      world = m.world;
+      info = m.mission;
+      FleetUI.init(m.mission);
+      document.body.classList.toggle('fleet-on', !!info.fleet);
+      view = 'sector'; wasCombat = false; setView(info.fleet ? 'battle' : 'sector');
+      CrewUI.init(m); Seats.init(m);
+      mui.init(m);
+      pois.clear();
+      m.pois.forEach(prepPoi);
+      setupFog(world.grid);
+      for (var i = 0; i < m.revealed.length; i++) if (m.revealed.charAt(i) === '1') revealCell(i);
+      $('log').innerHTML = '';
+      m.log.forEach(addLog);
+      trail = [];
+      synced = false;
+    },
+    state: function (m) {
+      st = m; stAt = performance.now();
+      CrewUI.state(m); Seats.state(m);
+      FleetUI.state(m);
+      mui.state(m);
+      if (!synced || Seats.cat('bridge')) {              // while a cat is flying, the dials follow the cat
+        helm.heading = Math.round(m.helm.targetHeading);
+        helm.throttle = m.helm.throttle;
+        synced = true;
+        updateControls();
+      }
+      var s = m.ship, last = trail[trail.length - 1];
+      if (!last || Math.hypot(s.x - last[0], s.y - last[1]) > 8) {
+        trail.push([s.x, s.y]);
+        if (trail.length > 160) trail.shift();
+      }
+      updateHud();
+    },
+    reveal: function (m) { m.cells.forEach(revealCell); },
+    poi: function (m) { prepPoi(m.poi); },
+    log: function (m) { addLog(m.entry); },
+    tasks: function (m) { tasks = m.tasks; renderAlert(); },
+    hit: function (m) { Fx.hit(m); },
+    beam: function (m) { m.until = performance.now() + (m.from === 'p' ? 350 : 450); beams.push(m); if (m.from === 'p') Sound.swipe(); },
+    cev: function (m) {
+      switch (m.ev) {
+        case 'contact': if (m.calm) Sound.warn(); else Sound.alarm(); break;
+        case 'enemyLaunch': Sound.warn(); break;
+        case 'playerLaunch': Sound.torpedo(); break;
+        case 'shieldHit': Fx.shield(); break;
+        case 'enemyHit': Sound.thud(); break;
+        case 'dodged': Sound.success(); break;
+        case 'intercept': Sound.success(); break;
+        case 'kill': Sound.boom(); break;
+        default: FleetUI.cev(m);
+      }
+    }
+  }));
+  CrewUI.mount('bridge');
+  FleetUI.roster($('fleet'));
+  var commsBox = FleetUI.comms(document.querySelector('.mapwrap'));
+  var mui = MissionUI.create('bridge', function (msg) { net.send(msg); });
+  // what the cat's paw reaches for: a nudge on the turn buttons, the chart for anything bigger, and the speed controls
+  Seats.mount('bridge', function (msg) { net.send(msg); }, function (m) {
+    if (m.k === 'speed') return document.querySelector('[data-thr="' + Math.round(m.v * 100) + '"]') || Paws.thumb($('thrSlider'));
+    if (Math.abs(m.d) <= 20) return $(m.d < 0 ? 'portBtn' : 'stbdBtn');
+    if (!world || !st) return null;
+    var r = canvas.getBoundingClientRect(), s = predicted(), v = computeView(r.width, r.height, s.x, s.y), a = m.h * Math.PI / 180, L = view === 'sector' ? 90 : 130;
+    return { x: r.left + clamp(s.x * v.sc + v.ox + Math.sin(a) * L, 30, r.width - 30), y: r.top + clamp(s.y * v.sc + v.oy - Math.cos(a) * L, 30, r.height - 30) };
+  });
+
+  // ------------------------------------------------------------ helm
+  function sendHelm() { net.send({ t: 'helm', heading: helm.heading, throttle: helm.throttle }); }
+  function updateControls() {
+    $('hdgSet').textContent = pad3(helm.heading) + '°';
+    $('hdgSlider').value = helm.heading;
+    $('thrSet').textContent = Math.round(helm.throttle * 100) + '%';
+    $('thrSlider').value = Math.round(helm.throttle * 100);
+  }
+  function setHeading(h) { helm.heading = Math.round(norm(h)) % 360; updateControls(); sendHelm(); }
+  function setThrottle(t) { helm.throttle = Math.round(clamp(t, 0, 1) * 20) / 20; updateControls(); sendHelm(); }
+  function setView(v) { view = v; $('viewBtn').textContent = 'View: ' + { sector: 'Sector', local: 'Local', battle: 'Battle' }[v]; }
+  function toggleView() {                      // a fleet battle has a third, in-between zoom that shows the whole line
+    var order = info && info.fleet ? ['local', 'battle', 'sector'] : ['sector', 'local'];
+    setView(order[(order.indexOf(view) + 1) % order.length]);
+  }
+  function toggleFullscreen() {
+    if (document.fullscreenElement) document.exitFullscreen();
+    else if (document.documentElement.requestFullscreen) document.documentElement.requestFullscreen();
+  }
+
+  $('hdgSlider').addEventListener('input', function (e) { setHeading(Number(e.target.value)); });
+  $('thrSlider').addEventListener('input', function (e) { setThrottle(Number(e.target.value) / 100); });
+  $('portBtn').addEventListener('click', function () { setHeading(helm.heading - 15); });
+  $('stbdBtn').addEventListener('click', function () { setHeading(helm.heading + 15); });
+  $('viewBtn').addEventListener('click', toggleView);
+  Array.prototype.forEach.call(document.querySelectorAll('[data-thr]'), function (b) {
+    b.addEventListener('click', function () { setThrottle(Number(b.getAttribute('data-thr')) / 100); });
+  });
+
+  window.addEventListener('keydown', function (e) {
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    var handled = true;
+    switch (e.key.toLowerCase()) {
+      case 'arrowleft': case 'a': setHeading(helm.heading - (e.shiftKey ? 1 : 5)); break;
+      case 'arrowright': case 'd': setHeading(helm.heading + (e.shiftKey ? 1 : 5)); break;
+      case 'arrowup': case 'w': setThrottle(helm.throttle + 0.1); break;
+      case 'arrowdown': case 's': setThrottle(helm.throttle - 0.1); break;
+      case 'x': case ' ': setThrottle(0); break;
+      case 'z': toggleView(); break;
+      case 'f': toggleFullscreen(); break;
+      default: handled = false;
+    }
+    if (handled) e.preventDefault();
+  });
+
+  canvas.addEventListener('click', function (e) {
+    if (!world || !st) return;
+    var rect = canvas.getBoundingClientRect();
+    var ship = predicted();
+    var v = computeView(rect.width, rect.height, ship.x, ship.y);
+    var dx = (e.clientX - rect.left - v.ox) / v.sc - ship.x;
+    var dy = (e.clientY - rect.top - v.oy) / v.sc - ship.y;
+    if (Math.hypot(dx, dy) < 5) return;
+    setHeading(Math.atan2(dx, -dy) * 180 / Math.PI);
+  });
+
+  // ------------------------------------------------------------ HUD
+  function updateHud() {
+    var s = st.ship;
+    $('rHdg').textContent = pad3(s.heading) + '°  (set ' + pad3(st.helm.targetHeading) + '°)';
+    $('rSpd').textContent = s.speed.toFixed(1) + ' u/s';
+    var col = String.fromCharCode(65 + clamp(Math.floor(s.x / 200), 0, 11));
+    var row = clamp(Math.floor(s.y / 200), 0, 11) + 1;
+    $('rSec').textContent = col + '-' + row;
+    $('rPos').textContent = Math.round(s.x) + ' / ' + Math.round(s.y);
+    var sen = $('rSen');
+    sen.textContent = st.sensor.range + ' u' + (st.sensor.nebula ? ' (cloud)' : '');
+    sen.className = 'v nf nc' + (st.sensor.nebula ? ' warn' : '');
+    sysRow('rEng', st.power.engines, st.systems.engines);
+    sysRow('rSpw', st.power.sensors, st.systems.sensors);
+    var sh = $('rShd'), ss = st.systems.shields;
+    sh.textContent = ss === 'offline' ? 'offline' : st.shield + ' / ' + (world ? world.shieldMax : 60) + (ss === 'damaged' ? '  damaged' : '');
+    sh.className = 'v onDial' + (ss !== 'ok' || st.shield < 20 ? ' warn' : '');
+    var inCombat = !!st.combat;
+    if (st.fleet) { if (!inCombat) beams.length = 0; }
+    else if (inCombat !== wasCombat) {   // the fight is easier to fly in the close-up view; go back afterwards
+      wasCombat = inCombat;
+      if (inCombat) { prevView = view; if (view !== 'local') toggleView(); }
+      else if (view !== prevView) toggleView();
+      if (!inCombat) beams.length = 0;
+    }
+    renderAlert();
+    renderThreat();
+    renderObjective();
+  }
+
+  function objStatus(stage, ms) {
+    if (ms.status === 'briefing') return 'Waiting for the captain';
+    if (ms.status === 'won') return 'Mission complete';
+    if (ms.status === 'lost') return 'Mission failed';
+    if (st.fleet) return FleetUI.headline(st).help;
+    var scan = stage.kind === 'scan';
+    if (stage.kind === 'power') {
+      var pw = st.power[stage.system];
+      return ms.activity === 'working' ? 'Holding ' + CombatUI.sysLow(stage.system) + ' at ' + pw + '%  \u2022  ' + Math.round(ms.progress * 100) + '%' : 'Engineering: raise ' + CombatUI.sysLow(stage.system) + ' to ' + stage.min + '% (now ' + pw + '%)';
+    }
+    if (stage.kind === 'drill') return 'Engineering is on a practice repair';
+    switch (ms.activity) {
+      case 'working': return (scan ? 'Scanning ' : 'Docking ') + Math.round(ms.progress * 100) + '%';
+      case 'slow_down': return 'Slow to ' + (scan ? info.scanMaxSpeed : info.dockMaxSpeed) + ' u/s or less to ' + (scan ? 'scan' : 'dock');
+      case 'no_power': return 'Whiskers are down. Call engineering!';
+      case 'fighting': {
+        var cb = st.combat, pk = cb && world ? CombatUI.pick(st, world, 'swipe') : null;
+        if (!pk) return 'The Pack is here';
+        var e = pk.e, d = Math.round(pk.d), many = cb.enemies.length > 1 || cb.incoming > 0;
+        return (many ? cb.enemies.length + ' of them' + (cb.incoming > 0 ? ', more coming' : '') + '  \u2022  ' + e.name + '  ' : '') +
+          'Hull ' + Math.round(e.hull / e.hullMax * 100) + '%  Hackles ' + Math.round(e.shield / e.shieldMax * 100) + '%  Range ' + d;
+      }
+      default:
+        if (stage.locate) {
+          var sg = st.mission.signal;
+          return sg === null || sg === undefined ? 'Searching' : sg <= 0.02 ? 'No signal yet. Sweep the area. More power to the whiskers helps' : 'Signal ' + Math.round(sg * 100) + '%  \u2022  ' + sigTrend() + (st.mission.signalDir !== null && st.mission.signalDir !== undefined ? '  \u2022  ' + pad3(st.mission.signalDir) + '\u00b0 ' + ['N','NE','E','SE','S','SW','W','NW'][Math.round(st.mission.signalDir / 45) % 8] : '  \u2022  stronger = closer');
+        }
+        if (stage.roam) return 'Explore as long as you like. Dock at ' + stage.poiName + ' to finish';
+        return (scan ? 'Fly to sector ' + stage.sectorLabel : 'Fly to ' + stage.poiName.replace(/^The /, 'the ') + ', sector ' + stage.sectorLabel);
+    }
+  }
+
+  // warmer / colder from the last few seconds of signal readings
+  var sigHist = [];
+  function sigTrend() {
+    var now = performance.now() / 1000, sg = st.mission.signal;
+    if (!sigHist.length || now - sigHist[sigHist.length - 1][0] > 0.5) sigHist.push([now, sg]);
+    while (sigHist.length > 2 && now - sigHist[0][0] > 6) sigHist.shift();
+    var d = sg - sigHist[0][1];
+    return d > 0.012 ? 'warmer' : d < -0.012 ? 'colder' : 'holding';
+  }
+
+  function renderObjective() {
+    if (!info || !st) return;
+    var ms = st.mission, n = info.stages.length;
+    var stage = info.stages[Math.min(ms.stage, n - 1)];
+    var objHead = info.calm ? (stage.roam ? 'Free roam' : 'Lesson ' + stage.lessonNo + ' of ' + stage.lessonTotal + '  •  ' + stage.lesson) : 'Objective ' + (Math.min(ms.stage, n - 1) + 1) + ' of ' + n;
+    var objTail = stage.kind === 'combat' ? (info.calm ? '  •  Squeaky toys' : '  •  The Pack') : stage.locate ? '  •  Source unknown' : stage.sector ? '  •  Sector ' + stage.sectorLabel : '';
+    var fh = st.fleet && ms.status === 'active' ? FleetUI.headline(st) : null;
+    $('objK').textContent = fh ? fh.kick + '  \u2022  Fleet strength ' + st.fleet.str + '%' : objHead + objTail;
+    $('objT').textContent = fh ? fh.title : stage.title;
+    var fill = $('objFill'), hunting = stage.locate && ms.activity === 'far' && ms.status === 'active';
+    fill.style.width = Math.round((hunting ? (ms.signal || 0) : ms.progress) * 100) + '%';
+    fill.className = hunting ? 'sig' : '';
+    if (fh) fill.style.width = Math.round(fh.p * 100) + '%';
+    var stat = $('objStat');
+    stat.textContent = objStatus(stage, ms);
+    stat.className = 'obj-stat' + (ms.activity === 'slow_down' || ms.activity === 'no_power' || ms.activity === 'fighting' || (fh && fh.warn) ? ' warn' : '');
+    var clock = $('clock');
+    clock.textContent = MissionUI.clockText(ms);
+    clock.className = MissionUI.clockLow(ms, 120) ? 'low' : '';
+    var hull = $('hullTxt');
+    if (fh && fh.fuse) { clock.textContent = MissionUI.fmt(fh.secs); clock.className = 'low'; }
+    hull.textContent = (fh && fh.fuse ? fh.fuse : 'Hull ' + Math.round(st.hull) + '%');
+    hull.className = st.hull < 40 ? 'warn' : '';
+  }
+
+  function sysRow(id, power, status) {
+    var el = $(id);
+    el.textContent = status === 'ok' ? power + '%' : (status === 'damaged' ? power + '%  damaged' : 'offline');
+    el.className = 'v nf' + (status === 'ok' ? '' : ' warn');
+  }
+
+  // Nearest incoming torpedo: how long until it arrives if we keep doing what we're doing.
+  function renderThreat() {
+    var el = $('threat');
+    commsBox.classList.toggle('lifted', !!(st && st.combat));
+    var big = st && st.fleet && !st.mission.paused && st.mission.status === 'active' ? FleetUI.warning(st) : '';
+    if (big) { el.textContent = big; el.className = 'threat show' + (st.fleet.crip ? ' calm' : ''); return; }
+    if (!st || !st.combat || st.mission.paused) { el.classList.remove('show'); return; }
+    var best = null, bd = 1e9;
+    st.combat.torps.forEach(function (t) {
+      if (t.o !== 'e') return;
+      var d = Math.hypot(t.x - st.ship.x, t.y - st.ship.y);
+      if (d < bd) { bd = d; best = t; }
+    });
+    var pk = world ? CombatUI.pick(st, world, 'swipe') : null;
+    if (best) {
+      var eta = Math.max(0, Math.ceil(bd / best.speed));
+      var brg = Math.round(norm(Math.atan2(best.x - st.ship.x, -(best.y - st.ship.y)) * 180 / Math.PI));
+      el.textContent = 'Torpedo incoming from ' + pad3(brg) + '\u00b0, ' + eta + (eta === 1 ? ' second' : ' seconds') + ' out. TURN!';
+      el.className = 'threat show';
+    } else if (pk) {
+      var e = pk.e, d = pk.d, beam = e.beam, hint = CombatUI.hintText(world, pk.rel, 'swipe'), close = beam && d < beam;
+      el.textContent = close ? 'Too close: the ' + e.name + ' can reach us. Back off!'
+        : pk.problem === 'mask' ? e.name + ': its hull is in the way. Swing round to its ' + e.side
+        : pk.problem === 'arc' ? 'Claws cannot reach ' + e.name + ': ' + hint
+        : d > world.swipeRange ? e.name + ' is out of reach: get within ' + world.swipeRange
+        : 'Good range. Keep moving.';
+      el.className = close ? 'threat show' : 'threat show calm';
+    } else el.classList.remove('show');
+  }
+
+  function renderAlert() {
+    var el = $('alert');
+    if (!tasks.length || !st) { el.classList.remove('show'); return; }
+    if (tasks.every(function (t) { return t.calm; })) {   // free play: a practice fault, no clock and no hurry
+      el.textContent = 'Practice fault: ' + tasks.map(function (t) { return CombatUI.sys(t.system); }).join(', ') + ' at half power. No deadline.';
+      el.classList.add('show', 'manned');
+      return;
+    }
+    var parts = tasks.map(function (t) {
+      var left = Math.ceil(t.deadlineAt - st.time);
+      var name = CombatUI.sys(t.system);
+      return (t.status === 'critical' || left <= 0) ? name + ' OFFLINE' : name + ' damaged, ' + left + 's to fix';
+    });
+    var manned = !!st.engineerPresent;
+    el.textContent = parts.join('. ') + '. ' +
+      (manned ? (Seats.cat('engineering') ? Seats.name('engineering') : 'Engineer') + ' is on it' : 'NOBODY IS IN ENGINEERING. Somebody get down there!');
+    el.classList.add('show');
+    el.classList.toggle('manned', manned);
+  }
+
+  // ------------------------------------------------------------ rendering
+  function predicted() {
+    var dt = Math.min((performance.now() - stAt) / 1000, 0.25);
+    var rad = st.ship.heading * Math.PI / 180;
+    return {
+      x: clamp(st.ship.x + Math.sin(rad) * st.ship.speed * dt, 0, world.size),
+      y: clamp(st.ship.y - Math.cos(rad) * st.ship.speed * dt, 0, world.size),
+      heading: st.ship.heading
+    };
+  }
+
+  function computeView(W, H, px, py) {
+    if (view === 'sector') {
+      var sc = Math.min(W, H) / world.size;
+      return { sc: sc, ox: (W - world.size * sc) / 2, oy: (H - world.size * sc) / 2 };
+    }
+    var sc2 = Math.min(W, H) / (view === 'battle' ? 1250 : info && info.fleet ? 760 : 700);
+    return { sc: sc2, ox: W / 2 - px * sc2, oy: H / 2 - py * sc2 };
+  }
+
+  function resize() {
+    dpr = window.devicePixelRatio || 1;
+    var w = canvas.clientWidth, h = canvas.clientHeight;
+    canvas.width = Math.max(1, Math.round(w * dpr));
+    canvas.height = Math.max(1, Math.round(h * dpr));
+  }
+  window.addEventListener('resize', resize);
+  if (window.ResizeObserver) new ResizeObserver(resize).observe(canvas);
+  resize();
+
+  function drawPoi(p, sx, sy, sc, now) {
+    var col = COLORS[p.type] || C('star');
+    var s = Math.max(6, p.r * sc);
+    ctx.strokeStyle = col; ctx.fillStyle = col; ctx.lineWidth = 1.5;
+    switch (p.type) {
+      case 'starbase':
+        s = clamp(s, 8, 16);
+        ctx.beginPath();
+        for (var i = 0; i < 6; i++) {
+          var a = Math.PI / 3 * i + Math.PI / 6;
+          ctx[i ? 'lineTo' : 'moveTo'](sx + Math.cos(a) * s, sy + Math.sin(a) * s);
+        }
+        ctx.closePath(); ctx.stroke();
+        ctx.beginPath(); ctx.arc(sx, sy, s * 0.35, 0, 7); ctx.fill();
+        break;
+      case 'planet':
+        s = clamp(s, 6, 40);
+        ctx.beginPath(); ctx.arc(sx, sy, s, 0, 7); ctx.globalAlpha = 0.35; ctx.fill(); ctx.globalAlpha = 1; ctx.stroke();
+        break;
+      case 'derelict':
+        s = clamp(s, 5, 12);
+        ctx.strokeRect(sx - s, sy - s * 0.6, s * 2, s * 1.2);
+        ctx.beginPath(); ctx.moveTo(sx - s, sy - s * 0.6); ctx.lineTo(sx + s, sy + s * 0.6);
+        ctx.moveTo(sx + s, sy - s * 0.6); ctx.lineTo(sx - s, sy + s * 0.6); ctx.stroke();
+        break;
+      case 'anomaly':
+        s = clamp(s, 7, 30);
+        var pulse = (now % 2) / 2;
+        ctx.beginPath(); ctx.arc(sx, sy, s * (0.5 + pulse * 0.6), 0, 7); ctx.globalAlpha = 1 - pulse; ctx.stroke(); ctx.globalAlpha = 1;
+        ctx.beginPath(); ctx.arc(sx, sy, s * 0.4, 0, 7); ctx.fill();
+        break;
+      case 'gate':
+        s = Math.max(12, p.r * sc);
+        var lit = !(st && st.fleet && st.fleet.down);
+        ctx.strokeStyle = ctx.fillStyle = lit ? C('gate') : C('dim');
+        ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(sx, sy, s, 0, 7); ctx.stroke(); ctx.lineWidth = 1.2;
+        for (var gk = 0; gk < 6; gk++) { var ga = gk * Math.PI / 3; ctx.strokeRect(sx + Math.cos(ga) * s - 3, sy + Math.sin(ga) * s - 3, 6, 6); }
+        if (lit) { ctx.globalAlpha = 0.22 + 0.12 * Math.sin(now * 2.4); ctx.beginPath(); ctx.arc(sx, sy, s * 0.82, 0, 7); ctx.fill(); ctx.globalAlpha = 1; }
+        break;
+      case 'beacon':
+        s = 6;
+        var on = (now % 1.5) < 0.2;
+        ctx.beginPath(); ctx.moveTo(sx, sy - s); ctx.lineTo(sx + s, sy); ctx.lineTo(sx, sy + s); ctx.lineTo(sx - s, sy); ctx.closePath();
+        on ? ctx.fill() : ctx.stroke();
+        break;
+      case 'asteroids':
+        ctx.globalAlpha = 0.8;
+        for (var d = 0; d < p._dots.length; d++) {
+          var dot = p._dots[d];
+          ctx.fillRect(sx + dot[0] * sc, sy + dot[1] * sc, dot[2], dot[2]);
+        }
+        ctx.globalAlpha = 1;
+        s = clamp(p.r * sc, 6, 400) ;
+        break;
+      case 'nebula':
+        s = 0;
+        break;
+    }
+    ctx.font = Look.font(11);
+    ctx.textAlign = 'center';
+    ctx.globalAlpha = 0.9;
+    var ly = p.type === 'nebula' || p.type === 'asteroids' ? sy + 4 : sy + s + 13;
+    ctx.fillText(p.name, sx, ly);
+    ctx.globalAlpha = 1;
+  }
+
+  function ahead(o, dt) {   // where a moving thing is right now, between 10 Hz updates
+    var rad = o.heading * Math.PI / 180, sp = o.speed || 0;
+    return { x: o.x + Math.sin(rad) * sp * dt, y: o.y - Math.cos(rad) * sp * dt };
+  }
+
+  function drawCombat(ship, X, Y, sc, now) {
+    var dt = Math.min((performance.now() - stAt) / 1000, 0.25), c = st.combat;
+    var sx = X(ship.x), sy = Y(ship.y);
+
+    // our firing arcs (swipes wide, torpedo tubes fore and aft), faint
+    CombatUI.drawArcs(ctx, sx, sy, sc, ship.heading * Math.PI / 180, world, 0.75);
+    ctx.strokeStyle = C('info', 0.2); ctx.lineWidth = 1; ctx.setLineDash([2, 6]);
+    ctx.beginPath(); ctx.arc(sx, sy, world.swipeRange * sc, 0, 7); ctx.stroke(); ctx.setLineDash([]);
+    var pk = CombatUI.pick(st, world, 'swipe');
+
+    c.enemies.forEach(function (e) {
+      var ex = X(e.x), ey = Y(e.y), picked = c.target === e.id || (!c.target && pk && pk.e.id === e.id), dt_ = CombatUI.detail(st, e, picked);
+      if (st.fleet && (ex < -40 || ey < -40 || ex > canvas.clientWidth + 40 || ey > canvas.clientHeight + 40)) return;
+      if (e.beam && dt_.rings) {   // its swipe reach: stay outside the red ring
+        ctx.strokeStyle = C('foe', 0.4); ctx.setLineDash([5, 5]);
+        ctx.beginPath(); ctx.arc(ex, ey, e.beam * sc, 0, 7); ctx.stroke(); ctx.setLineDash([]);
+      }
+      if (dt_.rings || picked) {
+        ctx.strokeStyle = C('foe', 0.35); ctx.setLineDash([3, 5]);
+        ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(ex, ey); ctx.stroke(); ctx.setLineDash([]);
+      }
+      CombatUI.drawEnemy(ctx, e, ex, ey, { size: st.fleet ? (view === 'local' ? 0.8 : 0.55) : 0.9, bw: st.fleet ? 32 : 44, font: 11, label: dt_.label, bars: dt_.bars, selected: picked });
+    });
+
+    c.torps.forEach(function (t) {
+      var p = ahead(t, dt), tx = X(p.x), ty = Y(p.y), rad = t.heading * Math.PI / 180;
+      if (t.o === 'a' || t.o === 'x') { ctx.fillStyle = t.o === 'a' ? C('ally') : C('foe2'); ctx.beginPath(); ctx.arc(tx, ty, 2, 0, 7); ctx.fill(); return; }   // somebody else's
+      var mine = t.o === 'p', col = mine ? C('info') : C('hot');
+      ctx.strokeStyle = col; ctx.lineWidth = 2; ctx.globalAlpha = 0.5;
+      ctx.beginPath(); ctx.moveTo(tx, ty); ctx.lineTo(tx - Math.sin(rad) * 14, ty + Math.cos(rad) * 14); ctx.stroke(); ctx.globalAlpha = 1;
+      ctx.fillStyle = col; ctx.beginPath(); ctx.arc(tx, ty, mine ? 3 : 4, 0, 7); ctx.fill();
+      if (!mine) {   // warning ring that pulses; line to us shows what it is hunting
+        var pulse = (now * 2) % 1;
+        ctx.strokeStyle = C('hot', (1 - pulse)); ctx.lineWidth = 1.5;
+        ctx.beginPath(); ctx.arc(tx, ty, 6 + pulse * 12, 0, 7); ctx.stroke();
+        ctx.strokeStyle = C('hot', 0.25); ctx.setLineDash([2, 4]); ctx.lineWidth = 1;
+        ctx.beginPath(); ctx.moveTo(tx, ty); ctx.lineTo(sx, sy); ctx.stroke(); ctx.setLineDash([]);
+      }
+    });
+
+    var tnow = performance.now();
+    beams = beams.filter(function (b) { return b.until > tnow; });
+    beams.forEach(function (b) {
+      ctx.strokeStyle = b.from === 'p' ? C('order') : C('hot'); ctx.lineWidth = b.from === 'p' ? 3 : 2;
+      ctx.globalAlpha = Math.min(1, (b.until - tnow) / 200);
+      ctx.beginPath(); ctx.moveTo(X(b.x1), Y(b.y1)); ctx.lineTo(X(b.x2), Y(b.y2)); ctx.stroke();
+      ctx.globalAlpha = 1;
+    });
+  }
+
+  function draw() {
+    requestAnimationFrame(draw);
+    var W = canvas.clientWidth, H = canvas.clientHeight;
+    if (!W || !H) return;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.fillStyle = C('bg');
+    ctx.fillRect(0, 0, W, H);
+
+    if (!world || !st) {
+      ctx.fillStyle = C('dim'); ctx.font = Look.font(18); ctx.textAlign = 'center';
+      ctx.fillText('Waiting for the ship', W / 2, H / 2);
+      return;
+    }
+
+    var now = performance.now() / 1000;
+    var ship = predicted();
+    var v = computeView(W, H, ship.x, ship.y);
+    var sc = v.sc, ox = v.ox, oy = v.oy, size = world.size * sc;
+    var X = function (x) { return ox + x * sc; };
+    var Y = function (y) { return oy + y * sc; };
+
+    ctx.save();
+    ctx.beginPath(); ctx.rect(ox, oy, size, size); ctx.clip();
+    ctx.fillStyle = C('chart'); ctx.fillRect(ox, oy, size, size);
+
+    // stars
+    for (var i = 0; i < stars.length; i++) {
+      var s = stars[i];
+      ctx.globalAlpha = 0.25 + s[2] * 0.6;
+      ctx.fillStyle = s[2] > 0.85 ? C('info') : C('star');
+      ctx.fillRect(ox + s[0] * size, oy + s[1] * size, s[2] > 0.9 ? 2 : 1, s[2] > 0.9 ? 2 : 1);
+    }
+    ctx.globalAlpha = 1;
+
+    // grid (200 unit sectors)
+    ctx.strokeStyle = C('grid', 0.22); ctx.lineWidth = 1;
+    ctx.beginPath();
+    for (var g = 0; g <= world.size; g += 200) {
+      ctx.moveTo(X(g), oy); ctx.lineTo(X(g), oy + size);
+      ctx.moveTo(ox, Y(g)); ctx.lineTo(ox + size, Y(g));
+    }
+    ctx.stroke();
+
+    // nebula clouds (under the fog)
+    pois.forEach(function (p) {
+      if (p.type !== 'nebula') return;
+      var cx = X(p.x), cy = Y(p.y), r = p.r * sc;
+      var cl = (hash(p.id) & 1) ? 'neb2' : 'neb';
+      var grad = ctx.createRadialGradient(cx, cy, r * 0.1, cx, cy, r);
+      grad.addColorStop(0, C(cl, 0.42));
+      grad.addColorStop(0.7, C(cl, 0.2));
+      grad.addColorStop(1, C(cl, 0));
+      ctx.fillStyle = grad;
+      ctx.beginPath(); ctx.arc(cx, cy, r, 0, 7); ctx.fill();
+    });
+
+    // fog of war
+    if (fogDirty) { fogCtx.putImageData(fogImg, 0, 0); fogDirty = false; }
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(fogCanvas, ox, oy, size, size);
+
+    // course trail
+    if (trail.length > 1) {
+      ctx.strokeStyle = C('info', 0.4); ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      for (var t = 0; t < trail.length; t++) ctx[t ? 'lineTo' : 'moveTo'](X(trail[t][0]), Y(trail[t][1]));
+      ctx.lineTo(X(ship.x), Y(ship.y));
+      ctx.stroke();
+    }
+
+    // known points of interest
+    pois.forEach(function (p) { drawPoi(p, X(p.x), Y(p.y), sc, now); });
+
+    // current objective: pulsing sector marker, plus a range ring once the target has been detected
+    if (info && st.mission.status !== 'won' && st.mission.status !== 'lost' && info.stages[st.mission.stage].sector) {
+      var stg = info.stages[st.mission.stage];
+      var wx = X(stg.sector.col * 200), wy = Y(stg.sector.row * 200), ws = 200 * sc;
+      var glow = 0.5 + 0.35 * Math.sin(now * 3);
+      ctx.lineWidth = 2; ctx.setLineDash([8, 6]);
+      ctx.strokeStyle = C('order', glow);
+      ctx.strokeRect(wx + 1, wy + 1, ws - 2, ws - 2);
+      ctx.setLineDash([]);
+      ctx.fillStyle = C('order', 0.9); ctx.font = Look.font(11); ctx.textAlign = 'left';
+      ctx.fillText('\u25b8 ' + stg.sectorLabel, wx + 5, wy + ws - 6);
+      var tgt = pois.get(stg.poi);
+      if (tgt) {
+        ctx.strokeStyle = C('order', 0.55); ctx.lineWidth = 1; ctx.setLineDash([3, 4]);
+        ctx.beginPath(); ctx.arc(X(tgt.x), Y(tgt.y), stg.range * sc, 0, 7); ctx.stroke();
+        ctx.setLineDash([]);
+      }
+    }
+
+    // a hidden target has no sector box, but once sensors have found it the range ring shows where to stop
+    if (info && st.mission.status === 'active' && info.stages[st.mission.stage].locate) {
+      var lg = info.stages[st.mission.stage], lt = pois.get(lg.poi);
+      if (lt) {
+        ctx.strokeStyle = C('order', 0.55); ctx.lineWidth = 1; ctx.setLineDash([3, 4]);
+        ctx.beginPath(); ctx.arc(X(lt.x), Y(lt.y), lg.range * sc, 0, 7); ctx.stroke(); ctx.setLineDash([]);
+      }
+    }
+
+    // combat: hostiles are always visible (tactical lock), torpedoes and beams on top
+    var fv = { X: X, Y: Y, sc: sc };
+    if (st.fleet) FleetUI.under(ctx, fv);
+    if (st.combat) drawCombat(ship, X, Y, sc, now);
+    if (st.fleet) FleetUI.over(ctx, fv);
+
+    // ship + sensor ring + course line
+    var sx = X(ship.x), sy = Y(ship.y);
+    ctx.strokeStyle = st.sensor.nebula ? C('soft', 0.6) : C('info', 0.35);
+    ctx.lineWidth = 1; ctx.setLineDash([4, 5]);
+    ctx.beginPath(); ctx.arc(sx, sy, st.sensor.range * sc, 0, 7); ctx.stroke();
+    var th = st.helm.targetHeading * Math.PI / 180;
+    ctx.strokeStyle = C('order', 0.7);
+    ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(sx + Math.sin(th) * 70, sy - Math.cos(th) * 70); ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.save();
+    ctx.translate(sx, sy); ctx.rotate(ship.heading * Math.PI / 180);
+    ctx.fillStyle = C('us');
+    ctx.beginPath(); ctx.moveTo(0, -11); ctx.lineTo(7, 9); ctx.lineTo(0, 5); ctx.lineTo(-7, 9); ctx.closePath(); ctx.fill();
+    ctx.restore();
+
+    // sector labels
+    if (view === 'sector') {
+      ctx.fillStyle = C('grid', 0.55); ctx.font = Look.font(10); ctx.textAlign = 'left';
+      for (var c = 0; c < 12; c++) {
+        ctx.fillText(String.fromCharCode(65 + c), X(c * 200) + 4, oy + 11);
+        ctx.fillText(String(c + 1), ox + 4, Y(c * 200) + 12 + (c === 0 ? 11 : 0));
+      }
+    }
+    ctx.restore();
+
+    ctx.strokeStyle = C('strong'); ctx.lineWidth = 2;
+    ctx.strokeRect(ox, oy, size, size);
+  }
+  requestAnimationFrame(draw);
+  updateControls();
+})();
+</script>
+</body>
+</html>

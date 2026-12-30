@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pick a station</title>
+<link rel="stylesheet" href="base.css">
+<style>
+  html, body { overflow: auto; }
+  .door { min-height: 100%; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.05fr); gap: 5vw; align-items: center; max-width: 1200px; margin: 0 auto; padding: 5vh 4vw; }
+  .door h1 { margin: 0; font-size: clamp(52px, 9vw, 116px); line-height: .92; }
+  .door .sub { margin: 14px 0 26px; font-size: 21px; line-height: 1.4; max-width: 30em; }
+  .face { width: min(280px, 60vw); } .face svg { display: block; width: 100%; height: auto; }
+  .stations a { display: block; text-decoration: none; padding: 17px 22px 15px; margin-bottom: 13px; } .stations b { display: block; font-size: 27px; } .stations span { font-size: 17px; }
+  .looks { margin-top: 24px; display: none; } .looks button { margin: 0 8px 8px 0; }
+  @media (max-width: 820px) { .door { grid-template-columns: 1fr; gap: 4vh; } }
+</style>
+<script src="names.js"></script>
+<script src="look.js"></script>
+</head>
+<body>
+<div class="door">
+  <div>
+    <div class="face" id="face"></div>
+    <h1 id="game"></h1>
+    <p class="sub" id="sub"></p>
+  </div>
+  <div class="stations">
+    <a href="bridge.html"><b>Bridge</b><span>Fly the ship. The captain sits here</span></a>
+    <a href="engineering.html"><b>Engineering</b><span>Share out the power and fix what breaks</span></a>
+    <a href="tactical.html"><b>Tactical</b><span>Claws, torpedoes and hackles. Optional third station</span></a>
+    <a href="viewer.html"><b>Main viewer</b><span>For a TV or a spare monitor. Nobody plays it, everybody watches it</span></a>
+    <a class="watch-it" href="viewer.html?show"><b>Watch the cats play it</b><span>No players needed. They will be fine</span></a>
+    <div class="looks" id="looks"></div>
+  </div>
+</div>
+<script src="cats.js"></script>
+<script>
+(function () {
+  var $ = function (id) { return document.getElementById(id); };
+  document.title = NAMES.game; $('game').textContent = NAMES.game;
+  $('sub').textContent = 'You are the crew of ' + NAMES.ship + '. Open this address on any machine in the house and pick a station.';
+  $('face').innerHTML = Cats.draw({ fur: '#1b1b22', patt: 'solid', eyes: '#e8c04a', size: 1.04 }, 280, 'angry');
+  if (Look.list.length > 1) {                    // more than one look installed: choose per machine
+    $('looks').style.display = 'block';
+    Look.list.forEach(function (l) {
+      var b = document.createElement('button'); b.className = 'btn' + (l.id === Look.id ? '' : ' c2'); b.textContent = l.name; b.title = l.blurb;
+      b.onclick = function () { Look.set(l.id); }; $('looks').appendChild(b);
+    });
+  }
+})();
+</script>
+</body>
+</html>

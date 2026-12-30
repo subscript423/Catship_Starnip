@@ -1,0 +1,182 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Main viewer</title>
+<link rel="stylesheet" href="base.css">
+<link rel="stylesheet" href="repairs.css">
+<style>
+  /* The main viewer is a passive screen: nobody plays it. One full-bleed canvas with a light status frame on top. */
+  html, body { background: var(--chart); cursor: none; }
+  #scene { position: fixed; left: 0; top: 0; width: 100vw; height: 100vh; display: block; background: var(--chart); }
+
+  .hud { position: fixed; inset: 0; pointer-events: none; font-size: clamp(13px, 2.1vh, 30px); transition: opacity .4s; }
+  body.nohud .hud { opacity: 0; }
+
+  /* ---- top bar ---- */
+  .topbar { position: absolute; left: 0; right: 0; top: 0; height: 7.4vh; display: flex; gap: .5vh; padding: 1vh 1vh 0;
+            background: linear-gradient(rgba(0,0,0,.72), rgba(0,0,0,0)); }
+  .plate { flex: none; min-width: 21vw; background: var(--accent); color: var(--ink); padding: 0 2.6vh 0 2.4vh;
+           display: flex; align-items: center; justify-content: space-between; gap: 1.4vh; height: 5.6vh; font-size: 2.5vh; }
+  .plate small { font-size: 1.9vh; opacity: .75; }
+  .tline { flex: 1; display: flex; flex-direction: column; justify-content: center; gap: .6vh; min-width: 0; }
+  .tline .mname { color: var(--strong); font-size: 2.3vh; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .clock { flex: none; background: var(--cool); color: var(--ink); height: 5.6vh; padding: 0 2.6vh;  display: flex; align-items: center; gap: 1.2vh; font-size: 3vh; }
+  .clock small { font-size: 1.6vh; opacity: .75; }
+  .clock.low { background: var(--bad); animation: blink 1s steps(2) infinite; }
+
+  /* ---- alert banner + frame ---- */
+  .banner { position: absolute; left: 50%; top: 9vh; transform: translateX(-50%); padding: .5vh 4vh; border-radius: 3vh; font-size: 3.4vh; color: var(--ink);
+            background: var(--bad); opacity: 0; transition: opacity .25s; white-space: nowrap; }
+  .banner.on { opacity: 1; }
+  .banner.red { background: var(--bad); animation: blink 1.1s steps(2) infinite; }
+  .banner.amber { background: var(--value); font-size: 2.4vh; }
+  #ring { position: fixed; inset: 0; pointer-events: none; box-shadow: inset 0 0 0 0 transparent; transition: box-shadow .4s; }
+  #ring.red { animation: ringred 1.1s ease-in-out infinite; }
+  #ring.amber { box-shadow: inset 0 0 7vh 0 rgba(255,204,102,.35); }
+  @keyframes ringred { 0%,100% { box-shadow: inset 0 0 5vh 0 rgba(204,60,60,.22); } 50% { box-shadow: inset 0 0 10vh 0 rgba(230,50,50,.45); } }
+  @keyframes blink { 50% { opacity: .55; } }
+
+  /* ---- ship's log caption ---- */
+  .caption { position: absolute; left: 50%; bottom: 16vh; transform: translateX(-50%) translateY(1vh); max-width: 66vw; padding: 1vh 2.6vh; border-radius: 1vh; text-align: center;
+             background: rgba(0,0,0,.62); color: var(--text); font-size: 2.5vh; opacity: 0; transition: opacity .4s, transform .4s; }
+  .caption.on { opacity: 1; transform: translateX(-50%); }
+
+  /* ---- bottom bar ---- */
+  .bottombar { position: absolute; left: 0; right: 0; bottom: 0; height: 13vh; display: flex; gap: .8vh; align-items: flex-end; padding: 0 1vh 1vh;
+               background: linear-gradient(rgba(0,0,0,0), rgba(0,0,0,.78)); }
+  .blk { background: rgba(8,8,16,.74); padding: .9vh 1.8vh; min-height: 8.4vh; display: flex; flex-direction: column; justify-content: center; gap: .6vh; }
+  .b-left { flex: none; width: 27vw; }
+  .b-mid { flex: 1; min-width: 0; }
+  .b-right { flex: none; width: 17vw; }
+  .row { display: flex; align-items: center; gap: 1.2vh; }
+  .row .k { width: 8vh; color: var(--dim); font-size: 1.8vh; }
+  .meter { flex: 1; height: 1.9vh; background: var(--well); border-radius: 1vh; overflow: hidden; }
+  .meter i { display: block; height: 100%; width: 0; background: var(--info); border-radius: 1vh; transition: width .25s; }
+  .meter.hull i { background: var(--accent); }
+  .meter.hull.low i { background: var(--bad); }
+  .row .v { width: 6.2vh; text-align: right; font-size: 1.9vh; color: var(--strong); }
+  .pips { display: flex; gap: 1vh; }
+  .pip { flex: 1; text-align: center; font-size: 1.5vh; padding: .3vh 0; border-radius: 1vh; background: #1b2a1b; color: #8fd18f; }
+  .pip.damaged { background: #3a3012; color: var(--value); }
+  .pip.offline { background: #3a1616; color: #f08080; animation: blink 1s steps(2) infinite; }
+  .obj-t { color: var(--strong); font-size: 2.5vh; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .obj-s { color: var(--info); font-size: 2vh; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .obj-s.warn { color: var(--value); }
+  .obj-s.bad { color: #f08080; }
+  .prog { height: 1.2vh; background: var(--well); border-radius: .6vh; overflow: hidden; }
+  .prog i { display: block; height: 100%; width: 0; background: var(--quiet); transition: width .25s; }
+  .nav { display: flex; justify-content: space-between; font-size: 2.1vh; }
+  .nav small { color: var(--dim); font-size: 1.5vh; display: block; }
+  .nav b { font-weight: normal; color: var(--strong); font-size: 3vh; }
+
+  /* ---- fleet battle ---- */
+  .fcol { position: absolute; left: .8vh; top: 9.4vh; display: none; flex-direction: column; gap: .5vh; }
+  body.fleet-on .fcol { display: flex; }
+  .fc { position: relative; display: flex; align-items: center; gap: .8vh; transition: opacity .6s, filter .6s; }
+  .fc svg { width: 4.5vh; height: 4.5vh; border-radius: .7vh; }
+  .fc div { width: 8vh; } .fc span { display: block; font-size: 1.35vh; line-height: 1.1; color: #b9d2ee; white-space: nowrap; text-shadow: 0 0 .5vh #000, 0 0 .5vh #000; }
+  .fc i { display: block; height: .5vh; margin-top: .3vh; background: rgba(20,24,40,.85); border-radius: .3vh; overflow: hidden; } .fc u { display: block; height: 100%; background: var(--info); transition: width .3s; }
+  .fc.hurt u { background: var(--accent); } .fc.bad u { background: #ee5a44; } .fc.bad svg { box-shadow: 0 0 0 .3vh #cc4433; } .fc.talk svg { box-shadow: 0 0 0 .3vh var(--value); }
+  .fc.lost { opacity: .4; filter: grayscale(1); } .fc.lost span { text-decoration: line-through; } .fc.home svg { box-shadow: 0 0 0 .3vh #8fd18f; } .fc.home span { color: #8fd18f; }
+  .comms.view { left: 1vh; bottom: 14.6vh; width: min(46vw, 92vh);  }
+  .comms.view .cp, .comms.view .cp svg { width: 14vh; height: 14vh; } .comms.view .ct { padding: 1.6vh 2.4vh; align-self: center; }
+  .comms.view b { font-size: 2vh; } .comms.view span { font-size: 2.8vh; line-height: 1.2; }
+  .caption { left: auto; right: 1.4vh; transform: translateY(1vh); max-width: 48vw; } .caption.on { transform: none; } body.fleet-on .caption { font-size: 2.2vh; }
+  body.fleet-on .banner { top: 16.4vh; font-size: 2.7vh; padding: .5vh 3vh; }
+  .bigbar { position: absolute; left: 50%; top: 9vh; transform: translateX(-50%); display: none; align-items: center; gap: 1.6vh; padding: .8vh 2.2vh; background: rgba(20,6,10,.78); border-radius: 3vh; border: .2vh solid rgba(204,80,80,.5); }
+  .bigbar.on { display: flex; } .bigbar b { font-weight: normal; font-size: 2.2vh; color: #ff9a88; } .bigbar .bb { width: 30vh; height: 1.4vh; background: var(--well); border-radius: 1vh; overflow: hidden; } .bigbar .bb i { display: block; height: 100%; background: linear-gradient(90deg, #b83a3a, #ff8a5a); transition: width .3s; }
+  .bigbar span { font-size: 1.7vh; color: #e8b8a8; white-space: nowrap; } .bigbar s { text-decoration: none; display: inline-block; width: 1.3vh; height: 1.3vh; border-radius: 50%; margin: 0 .25vh; background: #ff7a5a; vertical-align: -.1vh; } .bigbar s.x { background: #3a2226; } .bigbar.core .bb i { background: linear-gradient(90deg, #ff9a2a, #ffe27a); }
+  .card.wide { width: min(66vw, 118vh); background: rgba(6,6,14,.92); } .card.wide .crew { grid-template-columns: repeat(11, minmax(0, 1fr)); gap: .8vh; margin: 0 0 1.6vh; } .card.wide .cm svg { max-width: none; } .card.wide .cm b { font-size: 1.7vh; } .card.wide .cm span { font-size: 1.3vh; }
+  .card.wide .rr svg { width: 5vh; height: 5vh; } .card.wide .rr b { font-size: 2vh; }   .card.wide .rr p { margin: 0; line-height: 1.15; } .card.wide .rr span, .card.wide .rr em, .card.wide .rr i { font-size: 1.55vh; }
+
+  /* ---- briefing / end card ---- */
+  .card { position: fixed; right: 3.4vw; top: 50%; transform: translateY(-48%); width: min(52vw, 980px); padding: 3vh 4vh 3.4vh; background: rgba(6,6,14,.8);
+          border-top: .8vh solid var(--accent); opacity: 0; pointer-events: none; transition: opacity .6s, transform .6s; }
+  .card.on { opacity: 1; transform: translateY(-50%); }
+  .card.won { border-top-color: var(--info); }
+  .card.lost { border-top-color: var(--bad); }
+  .card .kick { color: var(--dim); font-size: 2vh; }
+  .card h1 { margin: .4vh 0 1vh; font-weight: normal; font-size: 5.2vh; color: var(--strong); }
+  .card p { margin: 0 0 1.6vh; font-size: 2.3vh; color: var(--text); line-height: 1.35; }
+  .card .cols { display: flex; gap: 4vh; }
+  .card .cols > div { flex: 1; min-width: 0; }
+  .card h3 { margin: 0 0 .8vh; font-weight: normal; font-size: 2vh; color: var(--quiet); }
+  .card ol { margin: 0; padding: 0; list-style: none; font-size: 2.2vh; }
+  .card li { display: flex; gap: 1.4vh; padding: .35vh 0; }
+  .card li .n { color: var(--ink); background: var(--cool); border-radius: 50%; width: 3vh; height: 3vh; display: inline-flex; align-items: center; justify-content: center; font-size: 1.8vh; flex: none; }
+  .card .kv { display: grid; grid-template-columns: 1fr auto; gap: .5vh 3vh; font-size: 2.1vh; }
+  .card .kv .k { color: var(--dim); }
+  .card .kv .good { color: #8fd18f; } .card .kv .warn { color: var(--value); }
+  .card .wait { margin-top: 2vh; color: var(--info); font-size: 2.1vh; animation: blink 1.6s ease-in-out infinite; }
+
+  /* ---- a cat at work: the repair it is doing, live, in a window ---- */
+  .fixit { position: absolute; right: 1.4vh; top: 9.6vh; width: 700px; height: 372px; transform-origin: 100% 0; padding: 12px 20px 8px; display: flex; flex-direction: column; font-size: 16px; opacity: 0; transition: opacity .4s; overflow: hidden; }
+  .fixit.on { opacity: 1; } .fixit .fh { display: flex; justify-content: space-between; align-items: baseline; gap: 14px; margin-bottom: 2px; } .fixit .fh span { font-size: 18px; white-space: nowrap; }
+  .fixit #fixBody { flex: 1; min-height: 0; display: flex; flex-direction: column; } .fixit .note { display: none; } .fixit .arm { position: absolute; }
+  .fixit .split.purr { grid-template-columns: 118px minmax(0, 1fr) 250px; gap: 14px; } .fixit .them .cat { width: 118px; height: 118px; }
+  .fixit .fixdone { flex: 1; display: flex; align-items: center; justify-content: center; font-size: 34px; color: var(--info); }
+  .comms.view b, .comms.view span { overflow-wrap: anywhere; }
+  .who3 { position: absolute; right: 1.4vh; bottom: 15.4vh; display: none; gap: 1vh; } .who3.on { display: flex; }
+
+  /* ---- little things ---- */
+  .toast { position: fixed; right: 2.4vh; top: 9vh; padding: .8vh 2.2vh; border-radius: 3vh; background: var(--quiet); color: var(--ink); font-size: 2.2vh; opacity: 0; transition: opacity .3s; pointer-events: none; }
+  .toast.on { opacity: 1; }
+  .linklost { position: fixed; inset: 0; display: none; align-items: center; justify-content: center; background: rgba(0,0,0,.82); color: var(--bad); font-size: 5vh; text-align: center; pointer-events: none; }
+  .linklost.on { display: flex; }
+  .linklost small { display: block; color: var(--dim); font-size: 2.2vh; margin-top: 1.4vh; }
+</style>
+<script src="names.js"></script>
+<script src="look.js"></script>
+</head>
+<body>
+<canvas id="scene"></canvas>
+
+<div class="hud" id="hud">
+  <div class="topbar">
+    <div class="plate"><b id="shipName">&nbsp;</b><small id="camLbl">Forward</small></div>
+    <div class="tline"><div class="mname" id="mName">&nbsp;</div></div>
+    <div class="clock" id="clockBox"><small id="clockK">Time</small><b id="clock">--:--</b></div>
+  </div>
+  <div class="banner" id="banner"></div>
+  <div class="bigbar" id="bigBar"><b>Cerberus</b><div class="bb"><i></i></div><span id="bigParts"></span></div>
+  <div class="fcol" id="fleetCol"></div>
+  <div class="caption" id="caption"></div>
+  <div class="fixit" id="fixit"><div class="fh"><b id="fixT"></b><span id="fixS"></span></div><div id="fixBody"></div></div>
+  <div class="bottombar">
+    <div class="blk b-left">
+      <div class="row"><span class="k">Hull</span><div class="meter hull" id="hullM"><i></i></div><span class="v" id="hullV">--</span></div>
+      <div class="row"><span class="k">Hackles</span><div class="meter" id="shM"><i></i></div><span class="v" id="shV">--</span></div>
+      <div class="pips" id="pips"><span class="pip" data-s="engines">Zoomies</span><span class="pip" data-s="sensors">Whiskers</span><span class="pip" data-s="weapons">Claws</span><span class="pip" data-s="shields">Hackles</span></div>
+    </div>
+    <div class="blk b-mid">
+      <div class="obj-t" id="objT">&nbsp;</div>
+      <div class="obj-s" id="objS">&nbsp;</div>
+      <div class="prog" id="progW"><i id="progF"></i></div>
+    </div>
+    <div class="blk b-right">
+      <div class="nav"><div><small>Speed</small><b id="spd">0%</b></div><div><small>Heading</small><b id="hdg">000</b></div></div>
+    </div>
+  </div>
+</div>
+
+<div id="ring"></div>
+<div class="card" id="card"></div>
+<div class="toast" id="toast"></div>
+<div class="linklost" id="linkLost"><div>Lost contact<small>Reconnecting to the ship...</small></div></div>
+
+<script src="net.js"></script>
+<script src="audio.js"></script>
+<script src="combat-ui.js"></script>
+<script src="cats.js"></script>
+<script src="crew-ui.js"></script>
+<script src="fleet-ui.js"></script>
+<script src="repairs.js"></script>
+<script src="paws.js"></script>
+<script src="seats.js"></script>
+<script src="models.js"></script>
+<script src="music.js"></script>
+<script src="viewer.js"></script>
+</body>
+</html>
